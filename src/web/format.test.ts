@@ -3,6 +3,7 @@ import type { Message, ThreadSummary } from '../shared/types';
 import {
   dayLabel,
   formatRoute,
+  homeChannel,
   matchesTaskTab,
   oneLine,
   parseFilter,
@@ -100,4 +101,18 @@ it('splits a trailing six-character hash off a handle, and leaves other names wh
   });
   expect(splitHandle('artemis')).toEqual({ base: 'artemis', hash: '' });
   expect(splitHandle('-abc123')).toEqual({ base: '-abc123', hash: '' });
+});
+
+it('reopens a concrete channel and picks a writable home for new or stale preferences', () => {
+  const channels = ['shop/checkout', 'threads'].map((channel) => ({
+    channel,
+    threads: 1,
+    needs: 0,
+    ready: 0,
+    working: 0,
+  }));
+  expect(homeChannel(channels, 'shop/checkout')).toBe('shop/checkout');
+  expect(homeChannel(channels, 'removed')).toBe('threads');
+  expect(homeChannel(channels.slice(0, 1), null)).toBe('shop/checkout');
+  expect(homeChannel([], 'removed')).toBe('threads');
 });

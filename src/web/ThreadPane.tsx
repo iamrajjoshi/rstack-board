@@ -1,156 +1,379 @@
-import { Check, Copy, ExternalLink, Pause, Play, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { type Labels, NEEDS_LABEL, type Thread } from '../shared/types';
-import { changeLabels, postReply } from './api';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Check,
+  CheckCheck,
+  Copy,
+  CornerDownRight,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { type Labels, NEEDS_LABEL, type Thread, type ThreadRequest } from '../shared/types';
+import { answerRequest, changeLabels, postReply } from './api';
 import { Composer } from './Composer';
 import { rstackCodeThread } from './format';
 import { Chips, TaskLine } from './marks';
 import { MessageFrame, MessageText } from './MessageView';
+import './thread.css';
+
+const DEFAULT_CHOICES = new Map<string, string[]>([
+  ['approval', ['Approved']],
+  ['confirmation', ['Confirmed']],
+  ['action', ['Completed']],
+]);
+
+function RequestAnswer({
+  request,
+  onAnswer,
+}: {
+  request: ThreadRequest;
+  onAnswer: (text: string) => Promise<void>;
+}) {
+  const choices = request.choices.length
+    ? request.choices
+    : (DEFAULT_CHOICES.get(request.kind) ?? []);
+  const group = useId();
+  const [selected, setSelected] = useState<number | 'custom' | null>(null);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const written = choices.length === 0 || selected === 'custom';
+  const answer = written ? draft.trim() : typeof selected === 'number' && choices[selected];
+
+  const submit = async () => {
+    if (!answer || sending) {
+      return;
+    }
+    setSending(true);
+    setError('');
+    try {
+      await onAnswer(answer);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <form
+      className="request-answer"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <fieldset disabled={sending}>
+        <legend>
+          <CornerDownRight aria-hidden="true" size={14} /> Your answer
+        </legend>
+        {choices.map((choice, index) => (
+          <label className="answer-option" key={choice}>
+            <input
+              type="radio"
+              name={group}
+              checked={selected === index}
+              onChange={() => setSelected(index)}
+            />
+            {choice}
+          </label>
+        ))}
+        {choices.length > 0 && (
+          <label className="answer-option">
+            <input
+              type="radio"
+              name={group}
+              checked={selected === 'custom'}
+              onChange={() => setSelected('custom')}
+            />
+            Write an answer
+          </label>
+        )}
+        {written && (
+          <textarea
+            aria-label="Your answer"
+            placeholder="Your answer…"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+        )}
+        <button className="answer-submit" type="submit" disabled={!answer || sending}>
+          Submit answer <Check size={14} aria-hidden="true" />
+        </button>
+      </fieldset>
+      {error && (
+        <p role="alert" className="thread-error">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
 
 export function ThreadPane({
   thread,
   person,
+  backLabel,
   onChange,
   onClose,
 }: {
   thread: Thread;
   person: string;
+  backLabel: string;
   onChange: (thread: Thread) => void;
   onClose: () => void;
 }) {
+  const [showTools, setShowTools] = useState(false);
+  const toolsId = useId();
+  const toolsButton = useRef<HTMLButtonElement>(null);
   const [newLabel, setNewLabel] = useState('');
   const [error, setError] = useState('');
-  const end = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [questionOffscreen, setQuestionOffscreen] = useState(false);
+  const discussion = useRef<HTMLDivElement>(null);
+  const question = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(false);
   const replyCount = thread.replies.length;
 
-  // Keep the newest message in view as replies arrive.
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'end' });
+    heading.current?.focus({ preventScroll: true });
+  }, [thread.id]);
+
+  // A worker may ask several check-ins into a session. Land on the actual question.
+  useEffect(() => {
+    const source = question.current;
+    if (!source || !thread.request) return undefined;
+    source.scrollIntoView({ block: 'start' });
+    const visibility = new IntersectionObserver(
+      ([entry]) => {
+        if (entry) setQuestionOffscreen(!entry.isIntersecting);
+      },
+      { root: discussion.current },
+    );
+    visibility.observe(source);
+    return () => visibility.disconnect();
+  }, [thread.request?.id]);
+
+  // Follow incoming replies only when the reader is already at the end.
+  useEffect(() => {
+    const feed = discussion.current;
+    if (feed && atEnd.current) {
+      feed.scrollTop = feed.scrollHeight;
+    }
   }, [replyCount]);
 
   const label = async (set: Labels, unset: string[] = []) => {
     try {
-      onChange(await changeLabels(thread.id, set, unset));
+      const editsRequest = NEEDS_LABEL in set || unset.includes(NEEDS_LABEL);
+      onChange(
+        await changeLabels(thread.id, set, unset, editsRequest ? thread.request?.id : undefined),
+      );
       setError('');
+      return true;
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
+      return false;
     }
   };
   const addLabel = async () => {
     const index = newLabel.indexOf('=');
-    if (index > 0) {
-      await label({ [newLabel.slice(0, index).trim()]: newLabel.slice(index + 1).trim() });
+    if (index <= 0) {
+      setError('Use key=value to add a label.');
+      return;
+    }
+    if (await label({ [newLabel.slice(0, index).trim()]: newLabel.slice(index + 1).trim() })) {
       setNewLabel('');
     }
   };
 
   const origin = rstackCodeThread(thread.labels);
-  const needs = thread.labels[NEEDS_LABEL];
   const held = thread.labels.hold !== undefined;
+  const request = thread.request;
+  const answerForm = request && (
+    <RequestAnswer
+      key={request.id}
+      request={request}
+      onAnswer={async (answer) => {
+        const updated = await answerRequest(thread.id, request.id, answer);
+        atEnd.current = true;
+        onChange(updated);
+      }}
+    />
+  );
 
   return (
-    <aside className="pane">
-      <header className="header">
-        <span className="title">thread</span>
-        <span className="meta">#{thread.channel}</span>
-        <span className="spacer" />
-        {origin?.link && (
-          <a className="origin" href={origin.link} title={`rstack code thread ${origin.id}`}>
-            <ExternalLink size={12} /> open in rstack code
-          </a>
-        )}
-        {origin && !origin.link && (
+    <aside
+      className="pane"
+      aria-label="Thread"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && showTools) {
+          event.preventDefault();
+          setShowTools(false);
+          toolsButton.current?.focus();
+        }
+      }}
+    >
+      <header className="thread-header">
+        <button
+          type="button"
+          className="thread-icon thread-back"
+          onClick={onClose}
+          aria-label={`Back to ${backLabel}`}
+          title={`Back to ${backLabel} (Esc)`}
+        >
+          <ArrowLeft size={17} className="thread-arrow" />
+          <X size={17} className="thread-close" />
+        </button>
+        <h2 ref={heading} tabIndex={-1}>
+          Thread
+        </h2>
+        <div className="thread-utilities">
+          {request && questionOffscreen && (
+            <button
+              type="button"
+              className="thread-session"
+              onClick={() => {
+                question.current?.scrollIntoView({ block: 'start' });
+                question.current?.focus({ preventScroll: true });
+              }}
+            >
+              Go to request
+            </button>
+          )}
+          {origin?.link && (
+            <a
+              className="thread-session"
+              href={origin.link}
+              title="Open source session in rstack code"
+            >
+              Session <ArrowUpRight size={13} />
+            </a>
+          )}
+          {origin && !origin.link && (
+            <button
+              type="button"
+              className="thread-icon"
+              title={`Copy session ID ${origin.id}`}
+              aria-label="Copy session ID"
+              onClick={() => void navigator.clipboard?.writeText(origin.id)}
+            >
+              <Copy size={15} />
+            </button>
+          )}
           <button
             type="button"
-            className="origin"
-            title="copy the rstack code thread id"
-            onClick={() => void navigator.clipboard?.writeText(origin.id)}
+            className="thread-icon"
+            ref={toolsButton}
+            aria-label="Thread controls"
+            title="Thread controls"
+            aria-expanded={showTools}
+            aria-controls={toolsId}
+            onClick={() => setShowTools(!showTools)}
           >
-            <Copy size={12} /> <span className="id">{origin.id.slice(0, 8)}</span>
+            <SlidersHorizontal size={16} />
           </button>
-        )}
-        <button type="button" className="icon-button" title="close (esc)" onClick={onClose}>
-          <X size={14} />
-        </button>
+        </div>
       </header>
-      <div className="feed">
-        <div className="message root">
+      {showTools && (
+        <section id={toolsId} aria-label="Thread controls" className="thread-tools">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void addLabel();
+            }}
+          >
+            <label>
+              Labels
+              <input
+                value={newLabel}
+                placeholder="key=value"
+                aria-label="Add a label"
+                onChange={(event) => setNewLabel(event.target.value)}
+              />
+            </label>
+            <button type="submit" disabled={!newLabel.trim()}>
+              Add
+            </button>
+          </form>
+          <Chips labels={thread.labels} onRemove={(key) => void label({}, [key])} />
+          <div className="thread-tool-actions">
+            <button
+              type="button"
+              onClick={() => void (held ? label({}, ['hold']) : label({ hold: person }))}
+            >
+              {held ? 'Release hold' : 'Hold thread'}
+            </button>
+            {request && (
+              <button type="button" onClick={() => void label({}, [NEEDS_LABEL])}>
+                Resolve without answer
+              </button>
+            )}
+          </div>
+          {error && (
+            <p className="thread-error" role="alert">
+              {error}
+            </p>
+          )}
+        </section>
+      )}
+      <div
+        className="thread-discussion"
+        ref={discussion}
+        onScroll={(event) => {
+          const feed = event.currentTarget;
+          atEnd.current = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 32;
+        }}
+      >
+        <div
+          className="thread-lead message thread-message"
+          ref={request?.question.id === thread.id ? question : undefined}
+          tabIndex={-1}
+        >
           <MessageFrame message={thread.message}>
             <MessageText text={thread.message.text} />
-            <TaskLine labels={thread.labels} />
-            <div className="label-row">
-              <Chips labels={thread.labels} onRemove={(key) => void label({}, [key])} />
-              <input
-                className="label-input"
-                value={newLabel}
-                placeholder="+ key=value"
-                onChange={(event) => setNewLabel(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    void addLabel();
-                  }
-                }}
-              />
-            </div>
-            <div className="actions">
-              {needs && (
-                <>
-                  <button
-                    type="button"
-                    className="action primary"
-                    title="sets decision=approved and clears needs"
-                    onClick={() => void label({ decision: 'approved' }, [NEEDS_LABEL, 'hold'])}
-                  >
-                    <Check size={13} /> approve
-                  </button>
-                  <button
-                    type="button"
-                    className="action"
-                    title="clears needs without a decision"
-                    onClick={() => void label({}, [NEEDS_LABEL])}
-                  >
-                    resolve
-                  </button>
-                </>
-              )}
-              {held ? (
-                <button
-                  type="button"
-                  className="action"
-                  title="clears hold"
-                  onClick={() => void label({}, ['hold'])}
-                >
-                  <Play size={13} /> release
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="action"
-                  title={`sets hold=${person}`}
-                  onClick={() => void label({ hold: person })}
-                >
-                  <Pause size={13} /> hold
-                </button>
-              )}
-            </div>
-            {error && <p className="error">{error}</p>}
           </MessageFrame>
         </div>
-        <div className="day">
-          {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
+        {request?.question.id === thread.id && answerForm}
+        <div className="thread-state">
+          <TaskLine labels={thread.labels} />
         </div>
+        {replyCount > 0 && (
+          <div className="thread-replies">
+            <span>
+              {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
+            </span>
+          </div>
+        )}
         {thread.replies.map((reply) => (
-          <div key={reply.id} className="message">
-            <MessageFrame message={reply}>
-              <MessageText text={reply.text} />
-            </MessageFrame>
+          <div key={reply.id}>
+            <div
+              className="message thread-message"
+              ref={request?.question.id === reply.id ? question : undefined}
+              tabIndex={-1}
+            >
+              <MessageFrame message={reply}>
+                {reply.answersRequest !== undefined && (
+                  <span className="thread-answer-mark">
+                    <CheckCheck size={13} /> Answer submitted
+                  </span>
+                )}
+                <MessageText text={reply.text} />
+              </MessageFrame>
+            </div>
+            {request?.question.id === reply.id && answerForm}
           </div>
         ))}
-        <div ref={end} />
       </div>
       <Composer
-        placeholder="reply to thread…"
-        onSend={async (text) => onChange(await postReply(thread.id, text))}
+        placeholder="Reply in thread…"
+        sendLabel="Send reply"
+        {...(request ? { hint: 'Replies keep this request open.' } : {})}
+        onSend={async (text) => {
+          const updated = await postReply(thread.id, text);
+          atEnd.current = true;
+          onChange(updated);
+        }}
       />
     </aside>
   );

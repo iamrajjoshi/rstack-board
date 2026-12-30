@@ -1,9 +1,10 @@
+import { ChevronDown, ListChecks } from 'lucide-react';
 import { useState } from 'react';
-import { OWNER_LABEL, type ThreadSummary } from '../shared/types';
+import { OWNER_LABEL, STATE_LABEL, type ThreadSummary } from '../shared/types';
 import { matchesTaskTab, taskTabs, timeAgo } from './format';
-import { Chips, StateMark } from './marks';
+import { StateMark } from './marks';
+import './tasks.css';
 
-/** Every thread that has a state, as rows under state tabs, oldest first. */
 export function Tasks({
   threads,
   selectedId,
@@ -13,52 +14,95 @@ export function Tasks({
   selectedId: string | null;
   onSelect: (id: string) => void;
 }) {
-  const [tab, setTab] = useState('open');
-  const tabs = taskTabs(threads);
-  const rows = threads
-    .filter((thread) => matchesTaskTab(thread, tab))
+  const [scope, setScope] = useState<'open' | 'all'>('open');
+  const [stateFilter, setStateFilter] = useState('');
+  const open = threads.filter((thread) => matchesTaskTab(thread, 'open'));
+  const scoped = scope === 'open' ? open : threads;
+  const states = taskTabs(scoped).slice(1, -1);
+  const state = states.includes(stateFilter) ? stateFilter : '';
+  const rows = scoped
+    .filter((thread) => !state || thread.labels[STATE_LABEL] === state)
     .toSorted((a, b) => a.message.createdAt.localeCompare(b.message.createdAt));
+
   return (
-    <>
-      <div className="tabs">
-        {tabs.map((name) => (
-          <button
-            type="button"
-            key={name}
-            className={name === tab ? 'current' : ''}
-            onClick={() => setTab(name)}
+    <section className="task-index" aria-label="Task index">
+      <div className="task-toolbar">
+        <div className="task-scopes" role="group" aria-label="Task scope">
+          {(['open', 'all'] as const).map((s) => (
+            <button
+              key={s}
+              type="button"
+              aria-pressed={scope === s}
+              onClick={() => {
+                setScope(s);
+                setStateFilter('');
+              }}
+            >
+              {s === 'open' ? 'Open' : 'All'}{' '}
+              <span>{s === 'open' ? open.length : threads.length}</span>
+            </button>
+          ))}
+        </div>
+        <label className="task-filter">
+          <select
+            aria-label="Filter tasks by state"
+            value={state}
+            onChange={(event) => setStateFilter(event.target.value)}
           >
-            {name}
-            <span className="count">
-              {threads.filter((thread) => matchesTaskTab(thread, name)).length}
-            </span>
-          </button>
-        ))}
+            <option value="">All states</option>
+            {states.map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={13} aria-hidden="true" />
+        </label>
       </div>
-      <div className="feed">
-        {rows.length === 0 && (
-          <div className="empty">{tab === 'open' ? 'no open tasks' : 'no tasks match'}</div>
-        )}
-        {rows.map((thread) => (
-          <button
-            type="button"
-            key={thread.id}
-            className={`task-row${thread.id === selectedId ? ' active' : ''}`}
-            onClick={() => onSelect(thread.id)}
-          >
-            <StateMark labels={thread.labels} />
-            <span className="task-title">
-              <span>{thread.title}</span>
-              <Chips labels={thread.labels} />
-            </span>
-            <span className="note">{thread.labels[OWNER_LABEL] ?? ''}</span>
-            <span className="note">#{thread.channel}</span>
-            <time title={new Date(thread.updatedAt).toLocaleString()}>
-              {timeAgo(thread.updatedAt)}
-            </time>
-          </button>
-        ))}
-      </div>
-    </>
+      {rows.length ? (
+        <div className="task-table">
+          <div className="task-column-labels" aria-hidden="true">
+            <span>Task</span>
+            <span>State</span>
+            <span>Updated</span>
+          </div>
+          {rows.map((thread) => (
+            <button
+              type="button"
+              key={thread.id}
+              className="task-row"
+              aria-current={thread.id === selectedId ? 'true' : undefined}
+              onClick={() => onSelect(thread.id)}
+            >
+              <span className="task-subject">
+                <strong>{thread.title}</strong>
+                <span className="task-context">
+                  <span>#{thread.channel}</span>
+                  {thread.labels[OWNER_LABEL] && <span>{thread.labels[OWNER_LABEL]}</span>}
+                  {thread.labels.pr && <span>PR #{thread.labels.pr}</span>}
+                </span>
+              </span>
+              <span className="task-status">
+                <StateMark labels={thread.labels} />
+              </span>
+              <time dateTime={thread.updatedAt} title={new Date(thread.updatedAt).toLocaleString()}>
+                {timeAgo(thread.updatedAt)}
+              </time>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="tasks-empty">
+          <ListChecks size={24} strokeWidth={1.4} aria-hidden="true" />
+          <p>
+            {state
+              ? 'No tasks in this state.'
+              : scope === 'open'
+                ? 'No open tasks.'
+                : 'No tasks yet.'}
+          </p>
+        </div>
+      )}
+    </section>
   );
 }

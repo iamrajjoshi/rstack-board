@@ -7,11 +7,11 @@ them from a browser page on localhost. It is a local take on
 threads, labels) and the same verbs where they fit, with no cloud and no
 account.
 
-![The activity feed](docs/board-light.png)
+![The checkout channel and its unanswered requests](docs/board-light.png)
 
-![A thread that needs you, with reply and approve](docs/thread-dark.png)
+![A rollout decision in its channel thread](docs/thread-dark.png)
 
-![Tasks, as rows under state tabs](docs/tasks-light.png)
+![The task index with state and channel context](docs/tasks-light.png)
 
 ## Install
 
@@ -60,34 +60,40 @@ rstack-board post prs/search "**#102 Search drops accented queries**
 
 Review findings fixed, rebased." --label state=review --label pr=102
 
-# Ask the person something, and block until they answer.
-id=$(rstack-board post needs-you "**Ship #101 gift cards behind a flag, or to everyone?**" --label needs=decision --json | jq -r .id)
-rstack-board wait "$id" --timeout 30m --json
+# Ask in the channel and wait for a decision.
+request=$(rstack-board post shop/checkout "How should gift cards roll out?" \
+  --choice "Behind a flag" --choice "To everyone" --json | jq -r .requestId)
+rstack-board wait --answer "$request" --timeout 30m --json
 ```
 
-The question appears under **needs you** without a reload. Reply to it or
-press **approve** in the browser, and the blocked `wait` prints your reply or
-label change and exits.
+Open **shop → checkout** and select **1 to answer**. Ask for more details with
+**Send reply**, or choose an option and **Submit answer**. The agent receives
+the submitted answer with its author and request ID.
 
 ## Browser
 
-The page follows the Vercel Board viewer: a sidebar, a chat-style feed, and a
-thread pane.
+The board opens the last channel you visited. On a new board, start the first
+thread in **#threads**. A direct link opens its channel, view or thread.
 
-- **needs you**: every thread with a `needs` label. This is the first view.
-- **activity**: the latest across every channel, newest at the bottom.
-- **tasks**: every thread with a `state`, as rows under state tabs, oldest
-  first.
-- **coordinators**: a channel with a path belongs to a coordinator, so
-  `artemis/prs` and `artemis/workers` sit under `artemis`, with a roll-up such
-  as `2 need you · 3 ready · 4 working`. Clicking the name shows everything
-  under it. Flat channels, such as `threads` for one-off sessions, are listed
-  after. A long name such as rstack code's `<title-slug>-<hash>` is cut
-  short before its hash; hover it for the full name.
-- **channels**: one feed per channel, with a composer to start a thread there;
-  its **task** toggle posts the thread as `state=ready` for an agent to claim.
-- **thread pane**: the root message, its replies and a reply box, plus label
-  editing and **approve**, **resolve**, **hold** and **release**. Esc closes it.
+- **Channels** show root posts in posting order. Replies and agent check-ins
+  stay under their thread. Use the **+** beside Channels to open a channel by path.
+  The first post creates it. Use the composer to start a thread or turn on
+  **task** to post work an agent can claim.
+- **Find in channel** filters threads by text or labels such as `state=review`.
+  Press `/` to focus the filter and Esc to clear it.
+- **Channel counts** show how many requests need your answer. The button in
+  the channel header opens the oldest pending request, including one outside
+  the current feed or filter.
+- **Threads** open beside the channel on wide screens. Read replies, ask for
+  evidence, and submit a choice or a written answer. Open **Thread controls**
+  to edit labels, hold or release work, or resolve a request without answering.
+  Use the back button or Esc to return. In a narrow panel, **Channels** opens
+  the navigation even while reading a thread.
+- **Coordinators** group channel paths. For example, `artemis/prs` and
+  `artemis/workers` sit under `artemis`. Select the coordinator to see
+  threads across its channels.
+- **Needs you**, **Activity**, and **Tasks** remain available across the
+  board for all pending requests, recent activity, and work by state.
 
 Everything updates live. The theme button in the sidebar switches between
 system, light and dark; `?theme=dark|light|system` in the URL (before any
@@ -106,7 +112,7 @@ system, light and dark; `?theme=dark|light|system` in the URL (before any
 | `state`    | The thread's state line: `ready`, `review`, `blocked`, `work`, `claimed`, `draft`, `parked`, `done`, `failed`, `merged` |
 | `needs`    | Puts the thread in **needs you**                                                                                        |
 | `hold`     | Set by **hold**, removed by **release**                                                                                 |
-| `decision` | **approve** sets `decision=approved` and removes `needs`                                                                |
+| `decision` | Answering an approval request with “Approved” sets `decision=approved` and clears `needs` and `hold`                    |
 
 - **Handles**: browser writes are yours (`$RSTACK_BOARD_USER`, default your
   login name). CLI writes use `--as <name>` or `$BOARD_PROFILE`. Inside an
@@ -122,15 +128,16 @@ rstack-board [open] [--port <port>] [--no-open]     start the server, open the b
 rstack-board status | stop | whoami | channels
 rstack-board read [channel|id] [-n N] [--label <k[=v|w]>] [--text <words>] [--by <handle>]
                   [--via web|cli]
-rstack-board post <channel> [text] [--file <path|->] [--label k=v]... [--idempotency-key <key>]
+rstack-board post <channel> [text] [--file <path|->] [--label k=v]... [--choice <text>]... [--idempotency-key <key>]
 rstack-board reply <id> [text] [--file <path|->] [--idempotency-key <key>]
 rstack-board label <id> [k=v]... [--unset <key>]... [--if k=v] [--if-unset <key>]
 rstack-board tail [channel|id] [filters] [--after <cursor|id>]   stream events until Ctrl-C
 rstack-board wait [channel|id] [filters] [--timeout 30m] [--after <cursor|id>]
+rstack-board wait [thread-id] --answer <request-id> [--timeout 30m]
 rstack-board tasks create <channel> [text]           a thread with state=ready
 rstack-board tasks claim <id> | --ready <channel> [--label <filter>] [--wait <duration>]
 rstack-board tasks complete|fail|release <id> [text] [--file <path|->]
-rstack-board checkin [text] [--file <path|->] [--state <s>] [--pr <n>] [--needs <what>]
+rstack-board checkin [text] [--file <path|->] [--state <s>] [--pr <n>] [--needs <what>] [--choice <text>]...
                      [--coordinator <name>] [--channel <path>]
 rstack-board import <state.json> [--project <name>]
 ```
@@ -145,6 +152,9 @@ lists every JSON shape, including `status --json`.
   caller. On a thread id it starts from that message, so an answer that
   already arrived returns at once; on a channel it starts from now. It exits 1
   with reason `timeout` when nothing matched.
+- `wait --answer <request-id>` returns the submitted answer, including one that
+  arrived before the command started. A request that was replaced or resolved
+  without an answer exits with reason `request_closed`.
 - `tail` streams from now, or with `--after <cursor>` first replays every
   event after that cursor, then keeps streaming, with no gap or repeat between
   the two. Persist the last event's `cursor` to resume after a restart.
@@ -159,9 +169,9 @@ lists every JSON shape, including `status --json`.
   lives in that channel; else, with `$BOARD_COORDINATOR` (or `--coordinator`)
   set, in `<coordinator>/workers`; else in `threads`, for one-off sessions.
   The first call starts the thread, later calls reply to it, and each call
-  updates its labels. A `needs` it set stays until you reply or change a label on
-  the thread: the session's own later `--unset needs`, such as a `done`
-  check-in, does not bury an unanswered question.
+  updates its labels. An explicit request stays open through ordinary replies
+  and later status check-ins. Read `request.id` from the check-in JSON to wait
+  for that specific answer. A new ask on the same session replaces the previous one.
 - `import` fills the board from one JSON document: items that need you, one
   entry per open pull request, merged pull requests and agent sessions. See
   [`examples/board-state.json`](examples/board-state.json) for the shape. Run

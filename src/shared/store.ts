@@ -22,11 +22,12 @@ import {
   STATE_LABEL,
   type Thread,
   type ThreadSummary,
+  type ThreadRequest,
   type Via,
 } from './types';
 
 /** Version of the table layout below; bumped whenever it changes. Reported by `status --json`. */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS messages (
@@ -38,7 +39,8 @@ CREATE TABLE IF NOT EXISTS messages (
   text TEXT NOT NULL,
   created_at TEXT NOT NULL,
   idempotency_key TEXT UNIQUE,
-  via TEXT NOT NULL DEFAULT 'cli'
+  via TEXT NOT NULL DEFAULT 'cli',
+  answers_request INTEGER
 );
 CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, seq);
 CREATE TABLE IF NOT EXISTS labels (
@@ -66,12 +68,24 @@ const ADDED_COLUMNS = [
   // Schema 2. Earlier writes cannot be told apart, so they count as CLI writes.
   { table: 'messages', column: 'via', definition: "TEXT NOT NULL DEFAULT 'cli'" },
   { table: 'events', column: 'via', definition: "TEXT NOT NULL DEFAULT 'cli'" },
+  { table: 'messages', column: 'answers_request', definition: 'INTEGER' },
 ];
 
 const MAX_TEXT_LENGTH = 10_000;
 const MAX_LABEL_VALUE_LENGTH = 200;
 
 type Row = Record<string, SQLOutputValue>;
+
+// A legacy root can have an initial needs label without a labels.changed event. For
+// subsequent asks the setting event is the request identity, even on the same thread.
+const REQUEST_EVENT = `SELECT e.cursor FROM events e WHERE e.thread_id = m.id AND
+  (e.message_id = m.id OR json_extract(e.data, '$.set.needs') IS NOT NULL)
+  ORDER BY e.cursor DESC LIMIT 1`;
+
+interface QuestionSource {
+  questionId: string;
+  choices: string[];
+}
 
 export interface ThreadFilter {
   /** An exact channel, or a prefix ending in `/` for a subtree. */
@@ -92,6 +106,7 @@ export interface EventFilter extends Omit<ThreadFilter, 'limit'> {
 
 export interface LabelChange {
   id: string;
+  requestId?: number | undefined;
   actor: string;
   via?: Via | undefined;
   set?: Labels | undefined;
@@ -119,6 +134,9 @@ export class Store {
     this.transaction(() => {
       this.db.exec(SCHEMA);
       this.addMissingColumns();
+      this.db.exec(
+        'CREATE UNIQUE INDEX IF NOT EXISTS messages_answer ON messages(answers_request) WHERE answers_request IS NOT NULL',
+      );
     });
   }
 
@@ -162,13 +180,22 @@ export class Store {
     text: string;
     author: string;
     labels?: Labels | undefined;
+    choices?: string[] | undefined;
     idempotencyKey?: string | undefined;
     via?: Via | undefined;
   }): { message: Message; created: boolean } {
     assertChannel(input.channel);
+    const choices = normalizeChoices(input.choices);
     const labels = normalizeLabels(input.labels ?? {});
+    if (choices.length > 0) {
+      labels.needs ??= 'decision';
+    }
     return this.transaction(() => {
-      const result = this.insertMessage({ ...input, threadId: undefined });
+      const result = this.insertMessage({
+        ...input,
+        threadId: undefined,
+        choices: labels.needs ? choices : undefined,
+      });
       if (result.created) {
         // Initial labels belong to the post: no separate event, so `wait <id>` on a new thread
         // is not woken by its own labels.
@@ -199,12 +226,88 @@ export class Store {
     });
   }
 
+  /** Commit one answer and clear the corresponding request in the same write transaction. */
+  answer(id: string, requestId: number, text: string, author: string, via: Via): Thread {
+    if (!Number.isSafeInteger(requestId) || requestId < 1 || typeof text !== 'string') {
+      throw new BoardError('invalid_answer', 'Pass a request ID and answer text.');
+    }
+    return this.transaction(() => {
+      const root = this.getRoot(id);
+      const previous = this.db
+        .prepare('SELECT * FROM messages WHERE answers_request = ?')
+        .get(requestId);
+      const value = redactSecrets(text).trim();
+      if (
+        previous?.thread_id === root.id &&
+        previous.author === author &&
+        previous.text === value
+      ) {
+        return this.getThread(root.id);
+      }
+      const request = this.pendingRequest(root.id, this.getLabels(root.id));
+      if (request?.id !== requestId) {
+        throw new BoardError(
+          'request_closed',
+          'This request has already been answered, resolved or replaced.',
+        );
+      }
+      this.insertMessage({
+        channel: root.channel,
+        threadId: root.id,
+        text: value,
+        author,
+        via,
+        answersRequest: requestId,
+      });
+      const approve = request.kind === 'approval' && value.toLowerCase() === 'approved';
+      this.applyLabels(
+        root.id,
+        root.channel,
+        author,
+        approve ? { decision: 'approved' } : {},
+        approve ? [NEEDS_LABEL, 'hold'] : [NEEDS_LABEL],
+        via,
+      );
+      return this.getThread(root.id);
+    });
+  }
+
+  /** A recorded answer can be collected even after a later request opens on this thread. */
+  readAnswer(requestId: number, threadId?: string): Message | null {
+    const row = this.db
+      .prepare(`SELECT reply.*, ask.thread_id AS asked_thread,
+      EXISTS (SELECT 1 FROM messages m JOIN labels l ON l.thread_id = m.id AND l.key = 'needs'
+              WHERE m.id = ask.thread_id AND (${REQUEST_EVENT}) = ask.cursor) AS pending
+      FROM events ask LEFT JOIN messages reply ON reply.answers_request = ask.cursor WHERE ask.cursor = ?`)
+      .get(requestId);
+    if (!row || (threadId && row.asked_thread !== threadId)) {
+      throw new BoardError('not_found', 'No such request on this thread.');
+    }
+    if (row.id !== null) return toMessage(row);
+    if (!row.pending) {
+      throw new BoardError(
+        'request_closed',
+        'This request was resolved or replaced without an answer.',
+      );
+    }
+    return null;
+  }
+
   /** Sets and removes labels on a thread, atomically with its preconditions. */
   label(change: LabelChange): Labels {
     const set = normalizeLabels(change.set ?? {});
     return this.transaction(() => {
       const root = this.getRoot(change.id);
       const current = this.getLabels(root.threadId);
+      if (
+        change.requestId !== undefined &&
+        this.pendingRequest(root.id, current)?.id !== change.requestId
+      ) {
+        throw new BoardError(
+          'request_closed',
+          'This request has already been answered, resolved or replaced.',
+        );
+      }
       for (const [key, value] of Object.entries(change.ifEquals ?? {})) {
         if (current[key] !== value) {
           throw new BoardError('precondition_failed', `Label ${key} is not ${value}.`);
@@ -222,6 +325,9 @@ export class Store {
         set,
         change.unset ?? [],
         change.via,
+        set.needs && set.needs !== current.needs
+          ? { questionId: change.id, choices: [] }
+          : undefined,
       );
     });
   }
@@ -308,7 +414,7 @@ export class Store {
   /**
    * Posts a session's status to its own thread: the first call starts the thread, later calls
    * reply to it, and each call updates its labels. `key` identifies the session.
-   * An unanswered `needs` survives `unset`: it stays until `person` replies or changes a label.
+   * A check-in cannot clear an explicit request. Legacy asks retain their original sticky-label rules.
    */
   checkin(input: {
     key: string;
@@ -318,6 +424,7 @@ export class Store {
     text: string;
     labels?: Labels | undefined;
     unset?: string[] | undefined;
+    choices?: string[] | undefined;
   }): Thread {
     return this.transaction(() => {
       const { message, created } = this.post({
@@ -326,13 +433,24 @@ export class Store {
         text: `**${input.author}**\n\n${input.text}`,
         idempotencyKey: `checkin:${input.key}`,
       });
-      if (!created) {
-        this.reply({ id: message.id, text: input.text, author: input.author });
-      }
+      const source = created
+        ? message
+        : this.reply({ id: message.id, text: input.text, author: input.author }).message;
+      const set = normalizeLabels(input.labels ?? {});
+      const choices = normalizeChoices(input.choices);
+      if (choices.length > 0) set.needs ??= 'decision';
       const unset = (input.unset ?? []).filter(
         (key) => key !== NEEDS_LABEL || this.answered(message.id, input.person),
       );
-      this.label({ id: message.id, actor: input.author, set: input.labels, unset });
+      this.applyLabels(
+        message.id,
+        message.channel,
+        input.author,
+        set,
+        unset,
+        'cli',
+        set.needs ? { questionId: source.id, choices } : undefined,
+      );
       return this.getThread(message.id);
     });
   }
@@ -370,45 +488,59 @@ export class Store {
       where.push(`EXISTS (SELECT 1 FROM messages a WHERE a.thread_id = m.id ${author} ${via})`);
       params.push(...[filter.by, filter.via].filter((value) => value !== undefined));
     }
-    const rows = this.db
-      .prepare(
-        `SELECT m.*, (SELECT MAX(cursor) FROM events e WHERE e.thread_id = m.id) AS last_cursor
+    return this.transaction(() => {
+      const rows = this.db
+        .prepare(
+          `SELECT m.*, (SELECT MAX(cursor) FROM events e WHERE e.thread_id = m.id) AS last_cursor
          FROM messages m WHERE ${where.join(' AND ')} ORDER BY ${orderBy} LIMIT ?`,
-      )
-      .all(...params, filter.limit ?? 50);
-    return rows.map((row) => this.summarize(toMessage(row)));
+        )
+        .all(...params, filter.limit ?? 50);
+      return rows.map((row) => this.summarize(toMessage(row)));
+    }, 'read');
   }
 
   /** The whole thread that message `id` belongs to. */
   getThread(id: string): Thread {
-    const root = this.getRoot(id);
-    const replies = this.db
-      .prepare('SELECT * FROM messages WHERE thread_id = ? AND id != thread_id ORDER BY seq')
-      .all(root.threadId)
-      .map(toMessage);
-    const newest = this.row(
-      'SELECT MAX(cursor) AS cursor FROM events WHERE thread_id = ?',
-      root.threadId,
-    );
-    return { ...this.summarize(root), replies, cursor: int(newest, 'cursor') };
+    // Read the request, its replies, and their cursor from the same SQLite snapshot.
+    return this.transaction(() => {
+      const root = this.getRoot(id);
+      const replies = this.db
+        .prepare('SELECT * FROM messages WHERE thread_id = ? AND id != thread_id ORDER BY seq')
+        .all(root.threadId)
+        .map(toMessage);
+      const newest = this.row(
+        'SELECT MAX(cursor) AS cursor FROM events WHERE thread_id = ?',
+        root.threadId,
+      );
+      const summary = this.summarize(root);
+      return {
+        ...summary,
+        replies,
+        request: summary.request ?? null,
+        cursor: int(newest, 'cursor'),
+      };
+    }, 'read');
   }
 
   channels(): ChannelSummary[] {
     return this.db
       .prepare(
-        `SELECT m.channel AS channel, COUNT(*) AS threads, COUNT(l.thread_id) AS needs,
+        `SELECT outer_root.channel AS channel, COUNT(*) AS threads, COUNT(l.thread_id) AS needs,
                 COUNT(CASE WHEN s.value = 'ready' THEN 1 END) AS ready,
-                COUNT(CASE WHEN s.value IN ('work', 'working', 'claimed') THEN 1 END) AS working
-         FROM messages m
-         LEFT JOIN labels l ON l.thread_id = m.id AND l.key = ?
-         LEFT JOIN labels s ON s.thread_id = m.id AND s.key = ?
-         WHERE m.id = m.thread_id GROUP BY m.channel ORDER BY m.channel`,
+                COUNT(CASE WHEN s.value IN ('work', 'working', 'claimed') THEN 1 END) AS working,
+                (SELECT m.id FROM messages m JOIN labels n ON n.thread_id = m.id AND n.key = 'needs'
+                 WHERE m.channel = outer_root.channel ORDER BY (${REQUEST_EVENT}) LIMIT 1) AS oldest_need
+         FROM messages outer_root
+         LEFT JOIN labels l ON l.thread_id = outer_root.id AND l.key = ?
+         LEFT JOIN labels s ON s.thread_id = outer_root.id AND s.key = ?
+         WHERE outer_root.id = outer_root.thread_id GROUP BY outer_root.channel ORDER BY outer_root.channel`,
       )
       .all(NEEDS_LABEL, STATE_LABEL)
       .map((row) => ({
         channel: str(row, 'channel'),
         threads: int(row, 'threads'),
         needs: int(row, 'needs'),
+        oldestNeed: typeof row.oldest_need === 'string' ? row.oldest_need : undefined,
         ready: int(row, 'ready'),
         working: int(row, 'working'),
       }));
@@ -467,7 +599,13 @@ export class Store {
       return { ...base, type: 'message.posted', message: toMessage(message) };
     }
     const data = parseJson<{ set: Labels; unset: string[] }>(str(row, 'data'));
-    return { ...base, type: 'labels.changed', ...data, labels: this.getLabels(base.threadId) };
+    return {
+      ...base,
+      type: 'labels.changed',
+      set: data.set,
+      unset: data.unset,
+      labels: this.getLabels(base.threadId),
+    };
   }
 
   private summarize(message: Message): ThreadSummary {
@@ -481,11 +619,14 @@ export class Store {
       message.id,
       message.id,
     );
+    const labels = this.getLabels(message.id);
+    const request = this.pendingRequest(message.id, labels);
     return {
       id: message.id,
       channel: message.channel,
       title: titleOf(message.text),
-      labels: this.getLabels(message.id),
+      labels,
+      ...(request ? { request } : {}),
       message,
       last: toMessage(last),
       replyCount: int(stats, 'replies'),
@@ -520,15 +661,39 @@ export class Store {
     return Object.fromEntries(rows.map((row) => [str(row, 'key'), str(row, 'value')]));
   }
 
-  /** Whether `person` has written on the thread since `needs` was last set on it. */
+  private pendingRequest(threadId: string, labels: Labels): ThreadRequest | null {
+    if (!labels.needs) return null;
+    const event = this.row(
+      `SELECT cursor, data FROM events WHERE cursor =
+      (SELECT (${REQUEST_EVENT}) FROM messages m WHERE m.id = ?)`,
+      threadId,
+    );
+    const source = parseJson<{ question?: QuestionSource }>(str(event, 'data')).question;
+    const question = source
+      ? this.row('SELECT * FROM messages WHERE id = ?', source.questionId)
+      : this.row(
+          `SELECT m.* FROM events e JOIN messages m ON m.id = e.message_id
+                 WHERE e.thread_id = ? AND e.cursor <= ? ORDER BY e.cursor DESC LIMIT 1`,
+          threadId,
+          int(event, 'cursor'),
+        );
+    return {
+      id: int(event, 'cursor'),
+      kind: labels.needs,
+      question: toMessage(question),
+      choices: source?.choices ?? [],
+    };
+  }
+
+  /** Only a legacy question without an explicit source can be cleared by an ordinary human reply. */
   private answered(threadId: string, person: string): boolean {
     const row = this.db
       .prepare(
-        `SELECT 1 FROM events WHERE thread_id = ? AND actor = ? AND cursor > COALESCE(
-           (SELECT MAX(cursor) FROM events WHERE thread_id = ? AND type = 'labels.changed'
-              AND json_extract(data, '$.set.' || ?) IS NOT NULL), 0)`,
+        `SELECT 1 FROM messages m JOIN events ask ON ask.cursor = (${REQUEST_EVENT})
+         JOIN events human ON human.thread_id = m.id AND human.cursor > ask.cursor
+         WHERE m.id = ? AND human.actor = ? AND json_extract(ask.data, '$.question') IS NULL`,
       )
-      .get(threadId, person, threadId, NEEDS_LABEL);
+      .get(threadId, person);
     return row !== undefined;
   }
 
@@ -539,6 +704,8 @@ export class Store {
     author: string;
     idempotencyKey?: string | undefined;
     via?: Via | undefined;
+    answersRequest?: number;
+    choices?: string[] | undefined;
   }): { message: Message; created: boolean } {
     if (input.idempotencyKey) {
       const existing = this.db
@@ -567,11 +734,12 @@ export class Store {
       text,
       createdAt: new Date().toISOString(),
       via: input.via ?? 'cli',
+      ...(input.answersRequest ? { answersRequest: input.answersRequest } : {}),
     };
     this.db
       .prepare(
-        `INSERT INTO messages (id, thread_id, channel, author, text, created_at, idempotency_key, via)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO messages (id, thread_id, channel, author, text, created_at, idempotency_key, via, answers_request)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         message.id,
@@ -582,9 +750,11 @@ export class Store {
         message.createdAt,
         input.idempotencyKey ?? null,
         message.via,
+        input.answersRequest ?? null,
       );
     this.insertEvent('message.posted', message.threadId, message.channel, message.author, {
       messageId: message.id,
+      ...(input.choices ? { question: { questionId: message.id, choices: input.choices } } : {}),
       via: message.via,
     });
     return { message, created: true };
@@ -598,6 +768,7 @@ export class Store {
     set: Labels,
     unset: string[],
     via: Via = 'cli',
+    question?: QuestionSource,
   ): Labels {
     const current = this.getLabels(threadId);
     const changedSet: Labels = {};
@@ -609,6 +780,8 @@ export class Store {
         changedSet[key] = value;
       }
     }
+    // Repeating the same kind of ask still opens a distinct request.
+    if (question && set.needs) changedSet.needs = set.needs;
     const changedUnset = unset.filter((key) => current[key] !== undefined && !(key in set));
     for (const key of changedUnset) {
       this.db.prepare('DELETE FROM labels WHERE thread_id = ? AND key = ?').run(threadId, key);
@@ -617,6 +790,7 @@ export class Store {
       this.insertEvent('labels.changed', threadId, channel, actor, {
         set: changedSet,
         unset: changedUnset,
+        question,
         via,
       });
     }
@@ -630,6 +804,7 @@ export class Store {
     actor: string,
     data: {
       messageId?: string | undefined;
+      question?: QuestionSource | undefined;
       set?: Labels | undefined;
       unset?: string[] | undefined;
       via: Via;
@@ -653,12 +828,12 @@ export class Store {
       );
   }
 
-  /** Runs `fn` in a write transaction; nested calls join the outer one. */
-  private transaction<T>(fn: () => T): T {
+  /** Nested calls join the outer transaction. Reads take a snapshot without reserving the writer. */
+  private transaction<T>(fn: () => T, mode: 'read' | 'write' = 'write'): T {
     if (this.db.isTransaction) {
       return fn();
     }
-    this.db.exec('BEGIN IMMEDIATE');
+    this.db.exec(mode === 'read' ? 'BEGIN' : 'BEGIN IMMEDIATE');
     try {
       const result = fn();
       this.db.exec('COMMIT');
@@ -700,6 +875,23 @@ function matchesEvent(
     }
   }
   return labelFilters.length === 0 || matchesLabelFilters(getLabels(), labelFilters);
+}
+
+function normalizeChoices(choices: string[] = []): string[] {
+  return [
+    ...new Set(
+      choices.map((choice) => {
+        const text = redactSecrets(choice).trim();
+        if (!text || text.includes('\n') || text.length > MAX_LABEL_VALUE_LENGTH) {
+          throw new BoardError(
+            'invalid_choice',
+            'Each choice needs one line of up to 200 characters.',
+          );
+        }
+        return text;
+      }),
+    ),
+  ];
 }
 
 function normalizeLabels(labels: Labels): Labels {
@@ -744,6 +936,7 @@ function toMessage(row: Row): Message {
     text: str(row, 'text'),
     createdAt: str(row, 'created_at'),
     via: toVia(row),
+    ...(typeof row.answers_request === 'number' ? { answersRequest: row.answers_request } : {}),
   };
 }
 

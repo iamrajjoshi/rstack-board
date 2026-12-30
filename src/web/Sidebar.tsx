@@ -1,9 +1,24 @@
-import { Activity, CircleDot, ListTodo, Monitor, Moon, Network, Sun } from 'lucide-react';
+import {
+  Activity,
+  CheckCheck,
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  Hash,
+  Inbox,
+  Monitor,
+  Moon,
+  Plus,
+  Sun,
+  X,
+} from 'lucide-react';
 import type { ReactNode } from 'react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { assertChannel } from '../shared/labels';
 import type { ChannelSummary } from '../shared/types';
 import { splitHandle, type View } from './format';
 import { hasSessionTheme, initialTheme, THEME_KEY, type Theme } from './theme';
+import './navigation.css';
 
 const NEXT_THEME: Record<Theme, Theme> = { system: 'light', light: 'dark', dark: 'system' };
 const THEME_ICONS = { system: Monitor, light: Sun, dark: Moon };
@@ -14,39 +29,100 @@ function applyTheme(theme: Theme): void {
   (hasSessionTheme() ? window.sessionStorage : window.localStorage).setItem(THEME_KEY, theme);
 }
 
-/** A coordinator's channels summed into one line, such as `2 need you · 3 ready · 4 working`. */
-function rollup(channels: ChannelSummary[]): string {
-  const total = (pick: (channel: ChannelSummary) => number) =>
-    channels.reduce((sum, channel) => sum + pick(channel), 0);
-  const parts = [
-    [total((c) => c.needs), 'need you'],
-    [total((c) => c.ready), 'ready'],
-    [total((c) => c.working), 'working'],
-  ] as const;
-  return (
-    parts
-      .filter(([count]) => count > 0)
-      .map(([count, label]) => `${count} ${label}`)
-      .join(' · ') || 'nothing open'
-  );
-}
-
-/** A long name with its slug cut short and its hash kept; the full name is in the tooltip. */
-function HandleName({ name, prefix = '' }: { name: string; prefix?: string }) {
+function HandleName({ name }: { name: string }) {
   const { base, hash } = splitHandle(name);
   return (
-    <span className="handle">
-      <span className="base">
-        {prefix}
-        {base}
-      </span>
-      {hash && <span className="hash">{hash}</span>}
+    <span className="rail-handle">
+      <span>{base}</span>
+      {hash && <span className="rail-handle-hash">{hash}</span>}
     </span>
   );
 }
 
-function sameView(a: View, b: View): boolean {
-  return a.kind === 'channel' && b.kind === 'channel' ? a.channel === b.channel : a.kind === b.kind;
+function ChannelOpener({
+  channels,
+  onNavigate,
+}: {
+  channels: ChannelSummary[];
+  onNavigate: (view: View) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+
+  return (
+    <>
+      <button
+        type="button"
+        className="rail-icon-button"
+        aria-label="Open or create a channel"
+        title="Open or create a channel"
+        onClick={() => {
+          dialog.current?.showModal();
+          input.current?.focus();
+        }}
+      >
+        <Plus size={16} />
+      </button>
+      <dialog
+        ref={dialog}
+        className="channel-opener"
+        aria-labelledby="channel-opener-title"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') event.stopPropagation();
+        }}
+        onClose={() => {
+          input.current?.form?.reset();
+          input.current?.setCustomValidity('');
+        }}
+      >
+        <div className="channel-opener-head">
+          <h2 id="channel-opener-title">Open a channel</h2>
+          <button type="button" aria-label="Close" onClick={() => dialog.current?.close()}>
+            <X size={18} />
+          </button>
+        </div>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!input.current) return;
+            const channel = input.current.value.trim();
+            try {
+              assertChannel(channel);
+            } catch {
+              input.current.setCustomValidity(
+                'Use lowercase letters, numbers, dashes or underscores. Separate groups with a slash.',
+              );
+              input.current.reportValidity();
+              return;
+            }
+            dialog.current?.close();
+            onNavigate({ kind: 'channel', channel });
+          }}
+        >
+          <label htmlFor="channel-path">Channel path</label>
+          <input
+            ref={input}
+            id="channel-path"
+            placeholder="shop/checkout"
+            list="board-channel-paths"
+            required
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            aria-describedby="channel-opener-help"
+            onChange={(event) => event.currentTarget.setCustomValidity('')}
+          />
+          <datalist id="board-channel-paths">
+            {channels.map(({ channel }) => (
+              <option key={channel} value={channel} />
+            ))}
+          </datalist>
+          <p id="channel-opener-help">Your first post creates a new channel.</p>
+          <button type="submit">Open channel</button>
+        </form>
+      </dialog>
+    </>
+  );
 }
 
 export function Sidebar({
@@ -69,118 +145,180 @@ export function Sidebar({
       window.localStorage.getItem(THEME_KEY),
     ),
   );
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const ThemeIcon = THEME_ICONS[theme];
-  const needs = channels.reduce((sum, channel) => sum + channel.needs, 0);
 
-  const item = (target: View, label: ReactNode, count: number, attention = false) => (
-    <button
-      type="button"
-      key={target.kind === 'channel' ? target.channel : target.kind}
-      className={`item${sameView(view, target) ? ' current' : ''}${attention ? ' unread' : ''}`}
-      title={target.kind === 'channel' ? target.channel : undefined}
-      onClick={() => onNavigate(target)}
-    >
-      <span className="name">{label}</span>
-      {attention && <span className="dot" title="has threads that need you" />}
-      <span className="count">{count || ''}</span>
-    </button>
-  );
-
-  // A channel with a path belongs to a coordinator: `artemis/prs` and `artemis/workers` sit
-  // under `artemis`. Flat channels, such as `threads` for one-off sessions, come after.
-  const coordinators = new Map<string, ChannelSummary[]>();
-  const flat: ChannelSummary[] = [];
-  for (const channel of channels) {
+  const groups = new Map<string, ChannelSummary[]>();
+  const visibleChannels = [...channels];
+  if (
+    view.kind === 'channel' &&
+    !view.channel.endsWith('/') &&
+    !channels.some((c) => c.channel === view.channel)
+  ) {
+    // A concrete destination can be opened before its first post.
+    visibleChannels.push({ channel: view.channel, threads: 0, needs: 0, ready: 0, working: 0 });
+  }
+  for (const channel of visibleChannels) {
     const slash = channel.channel.indexOf('/');
-    if (slash === -1) {
-      flat.push(channel);
-    } else {
-      const name = channel.channel.slice(0, slash);
-      coordinators.set(name, [...(coordinators.get(name) ?? []), channel]);
-    }
+    const group = slash < 0 ? '' : channel.channel.slice(0, slash);
+    const members = groups.get(group);
+    if (members) members.push(channel);
+    else groups.set(group, [channel]);
+  }
+  function channelItem(channel: ChannelSummary, prefix = '') {
+    const name = channel.channel.slice(prefix.length);
+    return (
+      <button
+        key={channel.channel}
+        type="button"
+        title={channel.channel}
+        className="rail-item rail-channel"
+        aria-current={
+          view.kind === 'channel' && view.channel === channel.channel ? 'page' : undefined
+        }
+        onClick={() => onNavigate({ kind: 'channel', channel: channel.channel })}
+      >
+        <Hash size={15} aria-hidden="true" />
+        <HandleName name={name} />
+        {channel.needs > 0 && (
+          <span className="rail-count" aria-label={`${channel.needs} unanswered`}>
+            {channel.needs}
+          </span>
+        )}
+      </button>
+    );
+  }
+  function viewItem(
+    kind: 'needs' | 'tasks' | 'activity',
+    icon: ReactNode,
+    label: string,
+    count?: number,
+  ) {
+    return (
+      <button
+        type="button"
+        className="rail-item"
+        aria-current={view.kind === kind ? 'page' : undefined}
+        onClick={() => onNavigate({ kind })}
+      >
+        {icon}
+        <span>{label}</span>
+        {count !== undefined && count > 0 && <span className="rail-view-count">{count}</span>}
+      </button>
+    );
   }
 
   return (
-    <nav className="sidebar">
-      <div className="brand">
-        <span className="board-name">rstack-board</span>
-        <span className="at">{window.location.host}</span>
+    <nav className="sidebar" id="board-sidebar" aria-label="Board navigation">
+      <div className="rail-mast">
+        <span className="stack-mark" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </span>
+        <span className="rail-wordmark">rstack</span>
+        <span className="rail-product">Board</span>
       </div>
-      <div className="items">
-        {item(
-          { kind: 'needs' },
-          <>
-            <CircleDot size={13} /> needs you
-          </>,
-          needs,
-          needs > 0,
-        )}
-        {item(
-          { kind: 'activity' },
-          <>
-            <Activity size={13} /> activity
-          </>,
-          0,
-        )}
-        {item(
-          { kind: 'tasks' },
-          <>
-            <ListTodo size={13} /> tasks
-          </>,
-          openTasks,
-        )}
-        {coordinators.size > 0 && <h2 className="heading">coordinators</h2>}
-        {[...coordinators].map(([name, members]) => {
-          const target: View = { kind: 'channel', channel: `${name}/` };
+      <div className="rail-scroll">
+        <div className="rail-section-heading">
+          <h2>Channels</h2>
+          <ChannelOpener channels={channels} onNavigate={onNavigate} />
+        </div>
+        {[...groups].map(([group, members]) => {
+          if (!group) return null;
+          const folded = collapsed.has(group);
+          const pending = members.reduce((sum, member) => sum + member.needs, 0);
+          const summary = [
+            [pending, 'pending'],
+            [members.reduce((sum, c) => sum + c.working, 0), 'working'],
+            [members.reduce((sum, c) => sum + c.ready, 0), 'ready'],
+          ]
+            .filter(([count]) => count)
+            .map(([count, label]) => `${count} ${label}`)
+            .join(', ');
+          const path = group + '/';
           return (
-            <div key={name} className="coordinator">
-              <button
-                type="button"
-                className={`item coordinator-name${sameView(view, target) ? ' current' : ''}`}
-                title={name}
-                onClick={() => onNavigate(target)}
-              >
-                <span className="name">
-                  <Network size={13} /> <HandleName name={name} />
-                </span>
-              </button>
-              <div className="rollup">{rollup(members)}</div>
-              {members.map((member) =>
-                item(
-                  { kind: 'channel', channel: member.channel },
-                  `#${member.channel.slice(name.length + 1)}`,
-                  member.threads,
-                  member.needs > 0,
-                ),
-              )}
+            <div className="rail-group" key={group}>
+              <div className="rail-group-head">
+                <button
+                  type="button"
+                  className="rail-item rail-group-name"
+                  title={group}
+                  aria-description={summary || undefined}
+                  aria-current={
+                    view.kind === 'channel' && view.channel === path ? 'page' : undefined
+                  }
+                  onClick={() => onNavigate({ kind: 'channel', channel: path })}
+                >
+                  <Folder size={15} aria-hidden="true" />
+                  <HandleName name={group} />
+                  {folded && pending > 0 && (
+                    <span className="rail-count" aria-label={`${pending} unanswered`}>
+                      {pending}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="rail-fold"
+                  aria-label={`${folded ? 'Expand' : 'Collapse'} ${group}`}
+                  aria-expanded={!folded}
+                  aria-controls={`channels-${group}`}
+                  title={summary || group}
+                  onClick={() =>
+                    setCollapsed((previous) => {
+                      const next = new Set(previous);
+                      if (folded) next.delete(group);
+                      else next.add(group);
+                      return next;
+                    })
+                  }
+                >
+                  {folded ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                </button>
+              </div>
+              <div id={`channels-${group}`} className="rail-tree" hidden={folded}>
+                {members.map((channel) => channelItem(channel, path))}
+              </div>
             </div>
           );
         })}
-        {flat.length > 0 && <h2 className="heading">channels</h2>}
-        {flat.map((channel) =>
-          item(
-            { kind: 'channel', channel: channel.channel },
-            <HandleName name={channel.channel} prefix="#" />,
-            channel.threads,
-            channel.needs > 0,
-          ),
+        {groups.has('') && (
+          <div className="rail-flat">{groups.get('')?.map((channel) => channelItem(channel))}</div>
         )}
+        <div className="rail-views">
+          {viewItem(
+            'needs',
+            <Inbox size={16} />,
+            'Needs you',
+            channels.reduce((sum, c) => sum + c.needs, 0),
+          )}
+          {viewItem('activity', <Activity size={16} />, 'Activity')}
+          {viewItem('tasks', <CheckCheck size={16} />, 'Tasks', openTasks)}
+        </div>
       </div>
-      <div className="foot">
-        <span className="who">{person}</span>
+      <footer className="rail-footer">
+        <span className="rail-person" aria-hidden="true">
+          {person.slice(0, 1).toLocaleUpperCase()}
+        </span>
+        <div className="rail-account">
+          <strong>{person}</strong>
+          <span>{window.location.host}</span>
+        </div>
         <button
           type="button"
-          className="icon-button"
-          title={`theme: ${theme}`}
+          className="rail-icon-button"
+          aria-label={`Appearance: ${theme}. Switch to ${NEXT_THEME[theme]}`}
+          title={`Appearance: ${theme}. Switch to ${NEXT_THEME[theme]}`}
           onClick={() => {
             const next = NEXT_THEME[theme];
             applyTheme(next);
             setTheme(next);
           }}
         >
-          <ThemeIcon size={13} />
+          <ThemeIcon size={16} />
         </button>
-      </div>
+      </footer>
     </nav>
   );
 }

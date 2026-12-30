@@ -54,7 +54,7 @@ export function createApp({ store, person, webRoot = defaultWebRoot() }: AppOpti
     if (error instanceof BoardError) {
       return c.json(
         { reason: error.reason, message: error.message },
-        error.reason === 'not_found' ? 404 : 400,
+        error.reason === 'not_found' ? 404 : error.reason === 'request_closed' ? 409 : 400,
       );
     }
     throw error;
@@ -68,12 +68,15 @@ export function createApp({ store, person, webRoot = defaultWebRoot() }: AppOpti
 
   app.get('/api/threads', (c) =>
     c.json({
-      threads: store.listThreads({
-        channel: c.req.query('channel'),
-        labels: c.req.queries('label'),
-        text: c.req.query('text'),
-        limit: 500,
-      }),
+      threads: store.listThreads(
+        {
+          channel: c.req.query('channel'),
+          labels: c.req.queries('label'),
+          text: c.req.query('text'),
+          limit: 500,
+        },
+        c.req.query('order') === 'posted' ? 'm.seq DESC' : undefined,
+      ),
       cursor: store.lastCursor(),
     }),
   );
@@ -98,11 +101,21 @@ export function createApp({ store, person, webRoot = defaultWebRoot() }: AppOpti
     return c.json(store.getThread(c.req.param('id')));
   });
 
+  app.post('/api/threads/:id/answer', async (c) => {
+    const body = await c.req.json<{ requestId: number; text: string }>();
+    return c.json(store.answer(c.req.param('id'), body.requestId, body.text, person, 'web'));
+  });
+
   app.post('/api/threads/:id/labels', async (c) => {
-    const body = await c.req.json<{ set?: Record<string, string>; unset?: string[] }>();
+    const body = await c.req.json<{
+      set?: Record<string, string>;
+      unset?: string[];
+      requestId?: number;
+    }>();
     store.label({
       id: c.req.param('id'),
       actor: person,
+      requestId: body.requestId,
       via: 'web',
       set: body.set,
       unset: body.unset,

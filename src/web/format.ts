@@ -1,4 +1,4 @@
-import { type Labels, STATE_LABEL, type ThreadSummary } from '../shared/types';
+import { type ChannelSummary, type Labels, STATE_LABEL, type ThreadSummary } from '../shared/types';
 
 export type View =
   | { kind: 'needs' }
@@ -10,6 +10,16 @@ export type View =
 export interface Route {
   view: View;
   threadId: string | null;
+}
+
+/** Concrete channel for a bare board URL, including an empty board where the first post creates it. */
+export function homeChannel(channels: ChannelSummary[], saved: string | null): string {
+  return (
+    channels.find((item) => item.channel === saved)?.channel ??
+    channels.find((item) => item.channel === 'threads')?.channel ??
+    channels[0]?.channel ??
+    'threads'
+  );
 }
 
 /** Routes live in the hash: `#/needs`, `#/activity`, `#/tasks`, `#/c/prs/backend`, each with an optional `?thread=<id>`. */

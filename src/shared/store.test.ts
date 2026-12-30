@@ -120,7 +120,7 @@ describe('labels and filters', () => {
     expect(store.channels()).toEqual([
       { channel: 'prs-old', threads: 1, needs: 0, ready: 1, working: 0 },
       { channel: 'prs/backend', threads: 1, needs: 0, ready: 1, working: 0 },
-      { channel: 'prs/ui', threads: 1, needs: 1, ready: 0, working: 0 },
+      { channel: 'prs/ui', threads: 1, needs: 1, oldestNeed: review, ready: 0, working: 0 },
     ]);
   });
 
@@ -205,6 +205,7 @@ describe('write origin', () => {
         message_id TEXT, data TEXT);
       INSERT INTO messages (id, thread_id, channel, author, text, created_at)
         VALUES ('msg_old', 'msg_old', 'dev', 'raj', 'from before', '2026-11-01T00:00:00Z');
+      INSERT INTO labels (thread_id, key, value) VALUES ('msg_old', 'needs', 'decision');
       INSERT INTO events (type, thread_id, channel, actor, at, message_id, data)
         VALUES ('message.posted', 'msg_old', 'dev', 'raj', '2026-11-01T00:00:00Z', 'msg_old',
           '{"messageId":"msg_old"}');
@@ -223,6 +224,15 @@ describe('write origin', () => {
       [1, 'cli'],
       [2, 'web'],
     ]);
+    const legacy = reopened.getThread('msg_old').request!;
+    expect(legacy).toMatchObject({
+      id: 1,
+      kind: 'decision',
+      question: { text: 'from before' },
+      choices: [],
+    });
+    expect(reopened.answer('msg_old', legacy.id, 'Proceed', 'raj', 'web').request).toBeNull();
+    reopened.close();
   });
 });
 
@@ -306,12 +316,19 @@ describe('checkin', () => {
     ]);
     expect(second.labels).toEqual({ needs: 'decision', pr: '102', state: 'blocked' });
     expect(store.channels()).toEqual([
-      { channel: 'shop/workers', threads: 1, needs: 1, ready: 0, working: 0 },
+      {
+        channel: 'shop/workers',
+        threads: 1,
+        needs: 1,
+        oldestNeed: second.id,
+        ready: 0,
+        working: 0,
+      },
       { channel: 'threads', threads: 1, needs: 0, ready: 0, working: 0 },
     ]);
   });
 
-  it("keeps an unanswered question through the author's later check-ins, until the person writes", () => {
+  it('keeps an open request through replies and later check-ins until explicitly answered', () => {
     const store = memory();
     const session = { key: ':search', channel: 'threads', author: 'search', person: 'raj' };
     const asked = store.checkin({
@@ -334,7 +351,11 @@ describe('checkin', () => {
       'decision',
     );
 
-    store.reply({ id: asked.id, text: 'ICU.', author: 'raj' });
+    store.reply({ id: asked.id, text: 'Which tests passed?', author: 'raj' });
+    expect(
+      store.checkin({ ...session, text: 'Tests passed.', unset: ['needs'] }).labels.needs,
+    ).toBe('decision');
+    store.answer(asked.id, asked.request!.id, 'Use ICU.', 'raj', 'web');
     expect(
       store.checkin({ ...session, text: 'Switched to ICU.', unset: ['needs'] }).labels,
     ).toEqual({ state: 'done' });
@@ -344,6 +365,75 @@ describe('checkin', () => {
     expect(store.checkin({ ...session, text: 'Done.', unset: ['needs'] }).labels.needs).toBe(
       'approval',
     );
+  });
+});
+
+describe('thread requests', () => {
+  it('anchors each ask to its own check-in and keeps retries and stale answers separate', () => {
+    const store = memory();
+    const session = { key: 'agent', channel: 'shop/checkout', author: 'agent', person: 'raj' };
+    store.checkin({ ...session, text: 'Started.' });
+    const first = store.checkin({
+      ...session,
+      text: 'Flag or everyone?',
+      choices: ['Flag', 'Everyone'],
+    });
+    const a = first.request!;
+    expect(a).toMatchObject({
+      kind: 'decision',
+      choices: ['Flag', 'Everyone'],
+      question: { text: 'Flag or everyone?' },
+    });
+    const second = store.checkin({ ...session, text: 'Which region?', choices: ['East', 'West'] });
+    const b = second.request!;
+    store.reply({ id: second.id, author: 'raj', text: 'Can you explain the options?' });
+    expect(store.listThreads({ labels: ['needs'] })[0]?.request).toEqual(b);
+    expect(b.id).toBeGreaterThan(a.id);
+    expect(reason(() => store.answer(first.id, a.id, 'Flag', 'raj', 'web'))).toBe('request_closed');
+    expect(reason(() => store.readAnswer(a.id))).toBe('request_closed');
+    expect(
+      reason(() => store.label({ id: first.id, actor: 'raj', requestId: a.id, unset: ['needs'] })),
+    ).toBe('request_closed');
+    expect(store.readAnswer(b.id)).toBeNull();
+    const answered = store.answer(second.id, b.id, 'East', 'raj', 'web');
+    expect(answered.request).toBeNull();
+    expect(answered.last).toMatchObject({
+      answersRequest: b.id,
+      text: 'East',
+      author: 'raj',
+      via: 'web',
+    });
+    const third = store.checkin({
+      ...session,
+      text: 'Deploy now?',
+      labels: { needs: 'approval', hold: 'raj' },
+    });
+    expect(store.answer(second.id, b.id, 'East', 'raj', 'web').request?.id).toBe(third.request!.id);
+    expect(store.readAnswer(b.id)).toEqual(answered.last);
+    expect(reason(() => store.answer(second.id, b.id, 'West', 'raj', 'web'))).toBe(
+      'request_closed',
+    );
+    expect(store.answer(third.id, third.request!.id, 'Approved', 'raj', 'web').labels).toEqual({
+      decision: 'approved',
+    });
+  });
+
+  it('orders outstanding requests by when they were asked, independent of root age and later replies', () => {
+    const store = memory();
+    const old = store.post({ channel: 'shop', author: 'a', text: 'Starting.' }).message;
+    const root = store.post({
+      channel: 'shop',
+      author: 'a',
+      text: 'First ask.',
+      labels: { needs: 'action' },
+    }).message;
+    store.label({ id: old.id, actor: 'a', set: { needs: 'action' } });
+    expect(store.channels()[0]?.oldestNeed).toBe(root.id);
+    const request = store.getThread(old.id).request!;
+    store.reply({ id: old.id, author: 'a', text: 'Unrelated later check-in.' });
+    expect(store.getThread(old.id).request).toEqual(request);
+    store.label({ id: root.id, actor: 'raj', unset: ['needs'] });
+    expect(store.channels()[0]?.oldestNeed).toBe(old.id);
   });
 });
 

@@ -24,9 +24,16 @@ argument, so put options, `--json` included, before it.
 `checkin` files its thread in `--channel <path>` when given, else in
 `<coordinator>/workers` for `--coordinator` or `$BOARD_COORDINATOR`, else in
 `threads`. Each channel (or coordinator) keeps its own thread per handle.
-`checkin --unset needs` leaves `needs` in place until the person (`status`'s
-`person`) has replied or changed a label on the thread since `needs` was set,
-so the returned `labels` can still hold `needs` after a `done` check-in.
+`checkin --needs <kind>` attaches a request to that check-in. Repeat `--choice <text>`
+to suggest answers. Choices alone imply `needs=decision`. Ordinary replies and later
+`checkin --unset needs` leave the request open. A new ask in the same session replaces
+the previous request. A person can answer it in the thread, or resolve it without an
+answer. Existing label-only requests from older versions retain their check-in behavior.
+
+Pass `checkin`'s `request.id` or a request post's `requestId` to
+`wait --answer <request-id>`. It returns the recorded answer even if more recent requests
+exist on that thread. `request_closed` means this request was resolved or replaced without
+an answer. Ordinary `wait` continues to return matching thread activity.
 
 ## Exit codes and errors
 
@@ -37,7 +44,7 @@ so the returned `labels` can still hold `needs` after a `done` check-in.
 
 Reasons: `not_found`, `timeout`, `nothing_ready`, `task_claimed`, `not_ready`,
 `claim_not_held`, `precondition_failed`, `invalid_channel`, `invalid_label`,
-`empty_message`, `usage` (bad arguments), `error` (anything unexpected, such as
+`empty_message`, `request_closed`, `invalid_choice`, `invalid_answer`, `usage` (bad arguments), `error` (anything unexpected, such as
 an unreadable `--file`).
 
 ## Shapes
@@ -53,6 +60,7 @@ interface Message {
   text: string;
   createdAt: string; // ISO 8601
   via: 'web' | 'cli'; // see Write origin
+  answersRequest?: number; // present on a submitted answer
 }
 
 interface ThreadSummary {
@@ -64,9 +72,11 @@ interface ThreadSummary {
   last: Message; // the newest message
   replyCount: number;
   updatedAt: string;
+  request?: { id: number; question: Message; kind: string; choices: string[] } | null; // pending question
 }
 
 interface Thread extends ThreadSummary {
+  request: { id: number; question: Message; kind: string; choices: string[] } | null;
   replies: Message[];
   cursor: number; // newest event on the thread; pass to `wait --after`
 }
@@ -84,20 +94,22 @@ type BoardEvent = {
 );
 ```
 
-| Command                             | stdout                                                        |
-| ----------------------------------- | ------------------------------------------------------------- |
-| `post`, `reply`, `tasks create`     | `Message`                                                     |
-| `label`                             | `{ labels: Labels }`: the thread's labels after the change    |
-| `read <id>`                         | `Thread`                                                      |
-| `read [channel]`                    | `{ threads: ThreadSummary[], cursor: number }`                |
-| `checkin`, `tasks claim`            | `Thread`                                                      |
-| `tasks complete`, `fail`, `release` | `Thread`                                                      |
-| `wait`                              | one `BoardEvent`                                              |
-| `tail`                              | one `BoardEvent` per line (NDJSON), until killed              |
-| `channels`                          | `{ channels: { channel, threads, needs, ready, working }[] }` |
-| `whoami`                            | `{ handle: string }`                                          |
-| `open`                              | `{ url: string }`                                             |
-| `stop`                              | `{ stopped: boolean }`                                        |
+| Command                             | stdout                                                                     |
+| ----------------------------------- | -------------------------------------------------------------------------- |
+| `reply`, `tasks create`             | `Message`                                                                  |
+| `post`                              | `Message` with `requestId` on requests                                     |
+| `label`                             | `{ labels: Labels }`: the thread's labels after the change                 |
+| `read <id>`                         | `Thread`                                                                   |
+| `read [channel]`                    | `{ threads: ThreadSummary[], cursor: number }`                             |
+| `checkin`, `tasks claim`            | `Thread`                                                                   |
+| `tasks complete`, `fail`, `release` | `Thread`                                                                   |
+| `wait`                              | one `BoardEvent`                                                           |
+| `wait --answer`                     | the answer `Message`                                                       |
+| `tail`                              | one `BoardEvent` per line (NDJSON), until killed                           |
+| `channels`                          | `{ channels: { channel, threads, needs, oldestNeed?, ready, working }[] }` |
+| `whoami`                            | `{ handle: string }`                                                       |
+| `open`                              | `{ url: string }`                                                          |
+| `stop`                              | `{ stopped: boolean }`                                                     |
 
 ## Write origin
 
@@ -132,11 +144,11 @@ interface Status {
   stateDir: string;
   database: string; // path to board.db
   version: string; // this CLI's package version
-  schemaVersion: number; // database layout this CLI reads and writes (2: adds `via`)
+  schemaVersion: number; // database layout this CLI reads and writes (3: adds explicit answer references)
   handle: string; // who this call's writes would be posted as
   person: string; // the browser's handle: answers from the person have this actor
   // What this CLI supports, so a bridge can fall back on an older one, which lacks the field:
-  // via, tail-after, wait-after, idempotency-key, checkin-channel, tasks-file, needs-sticky.
+  // via, tail-after, wait-after, idempotency-key, checkin-channel, tasks-file, needs-sticky, thread-requests.
   features: string[];
   server: {
     pid: number;

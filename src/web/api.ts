@@ -28,11 +28,15 @@ export async function fetchChannels(): Promise<ChannelSummary[]> {
 }
 
 export async function fetchThreads(filter: {
+  order?: 'posted';
   channel: string | undefined;
   labels: string[];
   text: string;
 }): Promise<ThreadSummary[]> {
   const params = new URLSearchParams();
+  if (filter.order) {
+    params.set('order', filter.order);
+  }
   if (filter.channel) {
     params.set('channel', filter.channel);
   }
@@ -58,8 +62,17 @@ export function postReply(id: string, text: string): Promise<Thread> {
   return request(`/api/threads/${id}/replies`, { text });
 }
 
-export function changeLabels(id: string, set: Labels, unset: string[] = []): Promise<Thread> {
-  return request(`/api/threads/${id}/labels`, { set, unset });
+export function answerRequest(id: string, requestId: number, text: string): Promise<Thread> {
+  return request(`/api/threads/${id}/answer`, { requestId, text });
+}
+
+export function changeLabels(
+  id: string,
+  set: Labels,
+  unset: string[] = [],
+  requestId?: number,
+): Promise<Thread> {
+  return request(`/api/threads/${id}/labels`, { set, unset, requestId });
 }
 
 /** Calls `onEvent` for every board event; the browser reconnects and resumes on its own. */

@@ -1,71 +1,112 @@
-import { ListTodo } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowUp, ListTodo } from 'lucide-react';
+import { useId, useRef, useState } from 'react';
+import './composer.css';
 
-/** The message box: Enter sends, Shift+Enter adds a line. `onSend` rejects to keep the draft. */
+/** Enter sends a message. Shift+Enter adds a line, including when composing a task. */
 export function Composer({
   placeholder,
   taskToggle = false,
+  sendLabel = 'Post message',
+  hint,
   onSend,
 }: {
   placeholder: string;
-  /** Offer the "task" toggle, which posts the thread as a ready task. */
   taskToggle?: boolean;
+  sendLabel?: string;
+  hint?: string;
   onSend: (text: string, asTask: boolean) => Promise<void>;
 }) {
   const [draft, setDraft] = useState('');
   const [asTask, setAsTask] = useState(false);
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const field = useRef<HTMLTextAreaElement>(null);
+  const hintId = useId();
+  const inputLabel = asTask ? 'Describe a task…' : placeholder;
 
   const send = async () => {
-    if (!draft.trim()) {
-      return;
-    }
+    if (sending || !draft.trim()) return;
+    setSending(true);
+    setError('');
     try {
       await onSend(draft, asTask);
       setDraft('');
-      setError('');
+      field.current?.focus({ preventScroll: true });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setSending(false);
     }
   };
 
   return (
-    <div className="composer">
-      {error && <p className="error">{error}</p>}
-      <div className="box">
+    <form
+      className="composer"
+      aria-label={sendLabel}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void send();
+      }}
+    >
+      {error && (
+        <p className="composer-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="compose-field">
         <textarea
+          ref={field}
+          rows={1}
+          aria-label={inputLabel}
+          aria-describedby={hint ? hintId : undefined}
           value={draft}
-          placeholder={asTask ? 'start a task…' : placeholder}
+          readOnly={sending}
+          placeholder={inputLabel}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
+            if (
+              event.key === 'Enter' &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing &&
+              event.nativeEvent.keyCode !== 229
+            ) {
               event.preventDefault();
               void send();
             }
           }}
         />
-        <div className="composer-foot">
-          {taskToggle && (
-            <button
-              type="button"
-              className={`toggle${asTask ? ' on' : ''}`}
-              title="post as a task agents can claim (state=ready)"
-              onClick={() => setAsTask(!asTask)}
-            >
-              <ListTodo size={13} /> task
-            </button>
-          )}
-          <span className="hint">enter to send · shift+enter for a new line</span>
+        {taskToggle && (
           <button
             type="button"
-            className="send"
-            disabled={!draft.trim()}
-            onClick={() => void send()}
+            className="compose-mode"
+            aria-pressed={asTask}
+            aria-label="Post as task"
+            title="Post as a task an agent can claim"
+            disabled={sending}
+            onClick={() => {
+              setAsTask(!asTask);
+              field.current?.focus();
+            }}
           >
-            send
+            <ListTodo size={16} />
+            <span>Task</span>
           </button>
-        </div>
+        )}
+        <button
+          type="submit"
+          className="send"
+          aria-label={asTask ? 'Post task' : sendLabel}
+          title={asTask ? 'Post task (Enter)' : `${sendLabel} (Enter)`}
+          disabled={!draft.trim() || sending}
+        >
+          <ArrowUp size={17} strokeWidth={2.2} />
+        </button>
       </div>
-    </div>
+      {hint && (
+        <p id={hintId} className="compose-hint">
+          {hint}
+        </p>
+      )}
+    </form>
   );
 }

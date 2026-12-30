@@ -28,6 +28,7 @@ const FEATURES = [
   'checkin-channel',
   'tasks-file',
   'needs-sticky',
+  'thread-requests',
 ];
 
 const program = new Command()
@@ -266,6 +267,12 @@ addFilters(
 program
   .command('post <channel> [text]')
   .description('start a thread')
+  .option(
+    '--choice <text>',
+    'suggest an answer to a request (repeatable; defaults needs to decision)',
+    collect,
+    [],
+  )
   .option('--file <path>', 'read the text from a file, or - for stdin')
   .option('--label <key=value>', 'label to set', collect, [])
   .option('--idempotency-key <key>', 'a retry with the same key does not post again')
@@ -273,16 +280,24 @@ program
     (
       channel: string,
       text: string | undefined,
-      options: { file?: string; label: string[]; idempotencyKey?: string },
+      options: { file?: string; label: string[]; choice: string[]; idempotencyKey?: string },
     ) => {
-      const { message } = openStore().post({
+      const store = openStore();
+      const labels = myLabels(parseLabels(options.label));
+      const { message } = store.post({
         channel,
         text: readText(text, options.file),
         author: me(),
-        labels: myLabels(parseLabels(options.label)),
+        labels,
+        choices: options.choice,
         idempotencyKey: options.idempotencyKey,
       });
-      print(message, message.id);
+      print(
+        labels.needs || options.choice.length
+          ? { ...message, requestId: store.cursorOf(message.id) }
+          : message,
+        message.id,
+      );
     },
   );
 
@@ -353,16 +368,46 @@ addFilters(
     .description(
       "block until someone else's message or label change matches, print it, and exit; exits 1 on timeout",
     )
+    .option('--answer <request-id>', 'wait for the explicit answer to this request')
     .option('--timeout <duration>', 'how long to wait: 30s, 10m, 1h', '30m')
     .option('--after <cursor>', 'resume after this message id or event cursor'),
 ).action(
   async (
     target: string | undefined,
-    options: FilterOptions & { timeout: string; after?: string },
+    options: FilterOptions & { timeout: string; after?: string; answer?: string },
   ) => {
     const store = openStore();
-    const filter = eventFilter(store, target, options);
     const deadline = Date.now() + parseDuration(options.timeout);
+    if (options.answer !== undefined) {
+      const requestId = Number(options.answer);
+      if (
+        !Number.isSafeInteger(requestId) ||
+        requestId < 1 ||
+        (target && !isMessageId(target)) ||
+        options.after ||
+        options.via ||
+        options.by ||
+        options.text ||
+        options.label.length
+      ) {
+        throw new BoardError(
+          'usage',
+          'Use wait [thread-id] --answer <request-id> [--timeout <duration>].',
+        );
+      }
+      const threadId = target ? store.getThread(target).id : undefined;
+      for (;;) {
+        const answer = store.readAnswer(requestId, threadId);
+        if (answer) {
+          print(answer, formatMessage(answer));
+          return;
+        }
+        if (Date.now() >= deadline)
+          throw new BoardError('timeout', `No answer within ${options.timeout}.`);
+        await sleep(POLL_MS);
+      }
+    }
+    const filter = eventFilter(store, target, options);
     // A thread is watched from the named message, so an answer that already arrived returns at
     // once; a channel is watched from now.
     let cursor = options.after
@@ -399,6 +444,12 @@ program
   .option('--channel <path>', 'file the thread in this channel; wins over --coordinator')
   .option('--state <state>', 'set the state label, e.g. working, blocked, done')
   .option('--pr <number>', 'set the pr label')
+  .option(
+    '--choice <text>',
+    'suggest an answer to a request (repeatable; defaults needs to decision)',
+    collect,
+    [],
+  )
   .option('--needs <what>', 'mark the thread as waiting on the person, e.g. decision')
   .option('--label <key=value>', 'another label to set', collect, [])
   .option('--unset <key>', 'label to remove', collect, [])
@@ -412,6 +463,7 @@ program
         state?: string;
         pr?: string;
         needs?: string;
+        choice: string[];
         label: string[];
         unset: string[];
       },
@@ -431,6 +483,7 @@ program
           ...(options.needs ? { needs: options.needs } : {}),
         }),
         unset: options.unset,
+        choices: options.choice,
       });
       print(thread, `${thread.id}  ${thread.channel}`);
     },

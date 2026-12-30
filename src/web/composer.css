@@ -1,0 +1,130 @@
+.composer {
+  flex: none;
+  margin: 0;
+  padding: 12px var(--gutter, 24px) max(18px, env(safe-area-inset-bottom));
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.main > .composer {
+  max-width: var(--conversation-width, 860px);
+  align-self: center;
+}
+
+.composer .compose-field {
+  display: flex;
+  align-items: end;
+  gap: 5px;
+  padding: 7px 8px 7px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 13px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.compose-field:focus-within {
+  outline: 2px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  outline-offset: 1px;
+}
+
+.compose-field textarea {
+  flex: 1;
+  min-width: 0;
+  field-sizing: content;
+  min-height: 32px;
+  max-height: 11.5rem;
+  padding: 5px 0;
+  resize: none;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.compose-field textarea:focus-visible {
+  outline: 0;
+}
+.compose-field textarea::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+
+.compose-field button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 7px;
+  height: 32px;
+}
+
+.compose-mode {
+  gap: 5px;
+  padding: 0 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.compose-mode[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+  color: var(--accent);
+}
+
+.compose-field .send {
+  width: 32px;
+  padding: 0;
+  background: var(--text);
+  color: var(--surface);
+}
+
+.compose-field .send:disabled {
+  cursor: default;
+  background: var(--hover);
+  color: var(--text-muted);
+}
+
+@media (hover: hover) {
+  .compose-mode:not(:disabled):hover {
+    background: var(--hover);
+  }
+  .compose-field .send:not(:disabled):hover {
+    background: var(--accent);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .compose-field button:not(:disabled):active {
+    transform: scale(0.95);
+  }
+  .compose-field button {
+    transition: transform 100ms ease-out;
+  }
+}
+
+.compose-hint,
+.composer-error {
+  margin: 6px 1px 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.composer-error {
+  color: var(--red, var(--text));
+  margin: 0 1px 6px;
+}
+
+@media (max-width: 600px) {
+  .composer {
+    padding: 9px var(--gutter, 14px) max(12px, env(safe-area-inset-bottom));
+  }
+  .compose-field textarea {
+    font-size: 16px;
+  }
+}

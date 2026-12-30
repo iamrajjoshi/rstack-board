@@ -1,44 +1,58 @@
-/*
- * Every colour the board uses, and nothing else. Values follow rstack code's "rstack" theme
- * (packages/shared/src/themePalettes.ts) so the two can be synced by copying this block.
- * The light block is the default; index.html sets data-theme from the system or the toggle.
- */
-:root {
-  color-scheme: light;
-  --canvas: #fcfcfc;
-  --sidebar: #f3f4f5;
-  --surface: #ffffff;
-  --hover: #eaebed;
-  --border: #e4e5e8;
-  --border-strong: #d3d5da;
-  --text: #26272c;
-  --text-muted: #62646b;
-  --accent: #0075b5;
-  --accent-text: #ffffff;
-  --action: #cd0c8c;
-  --action-text: #ffffff;
-  --cyan: #00788a;
-  --green: #1a7f37;
-  --yellow: #6e7500;
-  --red: #db172a;
+@font-face {
+  font-family: 'Instrument Sans';
+  src: url('/assets/instrument-sans-latin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
 }
 
+:root {
+  color-scheme: light;
+  --font-sans: 'Instrument Sans', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  --canvas: #fcfcf9;
+  --surface: #fff;
+  --sidebar: #f2f3ee;
+  --hover: #ecefe8;
+  --border: #dcdfd6;
+  --border-strong: #afb7ad;
+  --text: #202923;
+  --text-muted: #5d695f;
+  --accent: #376a4e;
+  --action: #365f47;
+  --accent-text: #fff;
+  --action-text: #fff;
+  --cyan: #386a71;
+  --green: #35724b;
+  --yellow: #815710;
+  --red: #a0433b;
+  --rail-bg: #25312d;
+  --rail-text: #f1f5ef;
+  --rail-muted: #b2c0b8;
+  --rail-selected: #405449;
+  --rail-line: #415049;
+  --conversation-width: 860px;
+  --gutter: clamp(16px, 3vw, 40px);
+}
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --canvas: #1b1c23;
-  --sidebar: #17181e;
-  --surface: #23242d;
-  --hover: #2a2b35;
-  --border: #34353f;
-  --border-strong: #474853;
-  --text: #ebece6;
-  --text-muted: #a0a1aa;
-  --accent: #49baff;
-  --accent-text: #131318;
-  --action: #fc4cb4;
-  --action-text: #131318;
-  --cyan: #8be9fd;
-  --green: #50fb7b;
-  --yellow: #f0fb8c;
-  --red: #fc4346;
+  --canvas: #1e2522;
+  --surface: #242d28;
+  --sidebar: #28322c;
+  --hover: #313c34;
+  --border: #38443c;
+  --border-strong: #56665a;
+  --text: #e7ede5;
+  --text-muted: #acb7ad;
+  --accent: #a4c9aa;
+  --action: #a8cfb1;
+  --accent-text: #19251d;
+  --action-text: #19251d;
+  --cyan: #97c2c4;
+  --green: #9ac6a0;
+  --yellow: #dcba74;
+  --red: #e5a298;
+  --rail-bg: #17211c;
+  --rail-selected: #324537;
+  --rail-line: #334037;
 }

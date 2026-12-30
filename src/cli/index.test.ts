@@ -5,6 +5,7 @@ import { serve } from '@hono/node-server';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../server/index';
 import { parseJson } from '../shared/json';
+import { packageVersion } from '../shared/paths';
 import { Store } from '../shared/store';
 import { type RunResult, runScript, tempDir } from '../test/run';
 
@@ -159,7 +160,7 @@ describe('machine-readable output', () => {
       server: null,
       stateDir,
       database: path.join(stateDir, 'board.db'),
-      schemaVersion: 2,
+      schemaVersion: 3,
       handle: 'bridge',
     });
     expect(status.features).toEqual(
@@ -184,7 +185,7 @@ describe('machine-readable output', () => {
       await new Promise((resolve) => server.once('listening', resolve));
       const address = server.address();
       const port = typeof address === 'object' && address ? address.port : 0;
-      const info = { pid: process.pid, port, version: '0.1.0', stateDir, startedAt: 'now' };
+      const info = { pid: process.pid, port, version: packageVersion, stateDir, startedAt: 'now' };
       writeFileSync(path.join(stateDir, 'server.json'), JSON.stringify(info));
 
       const status = await json('bridge', 'status');
@@ -473,7 +474,19 @@ describe('a question on a check-in', () => {
     ]);
 
     const store = new Store(path.join(stateDir, 'board.db'));
-    store.reply({ id: asked.id, text: 'ICU.', author: 'raj' });
+    store.reply({ id: asked.id, text: 'Which tests passed?', author: 'raj' });
+    expect((await run(...done)).labels.needs).toBe('decision');
+    const ignored = await runScript(
+      'src/cli/index.ts',
+      ['--json', 'wait', asked.id, '--answer', String(asked.request.id), '--timeout', '0s'],
+      env,
+    );
+    expect(parseJson<{ reason: string }>(ignored.stderr).reason).toBe('timeout');
+    store.answer(asked.id, asked.request.id, 'ICU.', 'raj', 'web');
+    expect(await run('wait', '--answer', String(asked.request.id))).toMatchObject({
+      text: 'ICU.',
+      answersRequest: asked.request.id,
+    });
     store.close();
     expect((await run(...done)).labels).toEqual({ state: 'done' });
   }, 30_000);
@@ -533,7 +546,14 @@ describe('import', () => {
     const channels = (await json('raj', 'channels')).channels;
     expect(channels).toEqual([
       { channel: 'shop/merged', threads: 1, needs: 0, ready: 0, working: 0 },
-      { channel: 'shop/needs-you', threads: 2, needs: 2, ready: 0, working: 0 },
+      {
+        channel: 'shop/needs-you',
+        threads: 2,
+        needs: 2,
+        oldestNeed: expect.stringMatching(/^msg_/),
+        ready: 0,
+        working: 0,
+      },
       { channel: 'shop/prs', threads: 2, needs: 0, ready: 0, working: 0 },
       { channel: 'shop/workers', threads: 1, needs: 0, ready: 0, working: 1 },
     ]);

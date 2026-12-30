@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { parseJson } from '../shared/json';
 import { Store } from '../shared/store';
 import { tempDir } from '../test/run';
-import type { BoardEvent, Thread, ThreadSummary } from '../shared/types';
+import type { BoardEvent, ChannelSummary, Thread, ThreadSummary } from '../shared/types';
 import { createApp } from './index';
 
 const HOST = { host: 'localhost:4477' };
@@ -69,6 +69,26 @@ describe('reads', () => {
     expect((await (await get('/api/channels')).json()).channels).toHaveLength(2);
   });
 
+  it('keeps older pending requests reachable outside the newest 500 channel posts', async () => {
+    const { store, get } = setup();
+    const input = { channel: 'shop', author: 'worker' };
+    const first = store.post({
+      ...input,
+      text: 'Early question',
+      labels: { needs: 'decision' },
+    }).message;
+    for (let i = 0; i < 500; i++) store.post({ ...input, text: `New work ${i}` });
+    store.reply({ id: first.id, text: 'Still waiting', author: 'worker' });
+    const recent = await readJson<{ threads: ThreadSummary[] }>(
+      await get('/api/threads?channel=shop&order=posted'),
+    );
+    expect(recent.threads).toHaveLength(500);
+    expect(recent.threads.some((thread) => thread.id === first.id)).toBe(false);
+    expect(recent.threads[0]?.title).toBe('New work 499');
+    const channels = await readJson<{ channels: ChannelSummary[] }>(await get('/api/channels'));
+    expect(channels.channels[0]?.oldestNeed).toBe(first.id);
+  });
+
   it('answers 404 with a reason for an unknown thread', async () => {
     const response = await setup().get('/api/threads/msg_missing');
     expect(response.status).toBe(404);
@@ -104,6 +124,30 @@ describe('writes from the browser', () => {
       ['raj', 'web'],
       ['raj', 'web'],
     ]);
+  });
+
+  it('submits and retries an answer while stale choices conflict', async () => {
+    const { store, post } = setup();
+    const { message } = store.post({
+      channel: 'shop',
+      text: 'Rollout?',
+      author: 'agent',
+      choices: ['Flag', 'Everyone'],
+    });
+    const requestId = store.cursorOf(message.id);
+    const path = `/api/threads/${message.id}/answer`;
+    await post(`/api/threads/${message.id}/replies`, { text: 'Which tests passed?' });
+    expect(store.readAnswer(requestId)).toBeNull();
+    const body = { requestId, text: 'Flag' };
+    const first = await readJson<Thread>(await post(path, body));
+    expect(first.last).toMatchObject({
+      text: 'Flag',
+      via: 'web',
+      author: 'raj',
+      answersRequest: requestId,
+    });
+    expect(await readJson<Thread>(await post(path, body))).toEqual(first);
+    expect((await post(path, { requestId, text: 'Everyone' })).status).toBe(409);
   });
 
   it('starts a thread as the person, with its labels', async () => {

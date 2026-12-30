@@ -11,6 +11,8 @@ export interface Message {
   text: string;
   createdAt: string;
   via: Via;
+  /** Cursor of the question explicitly answered by this reply. */
+  answersRequest?: number;
 }
 
 /** A thread as listed: its root message, labels, and the latest message. */
@@ -23,9 +25,19 @@ export interface ThreadSummary {
   last: Message;
   replyCount: number;
   updatedAt: string;
+  /** Present when a session has a question waiting on the person. */
+  request?: ThreadRequest | null;
+}
+
+export interface ThreadRequest {
+  id: number;
+  question: Message;
+  kind: string;
+  choices: string[];
 }
 
 export interface Thread extends ThreadSummary {
+  request: ThreadRequest | null;
   replies: Message[];
   /** Event cursor of the newest event on this thread; pass it to `wait --after`. */
   cursor: number;
@@ -36,6 +48,8 @@ export interface ChannelSummary {
   threads: number;
   /** Threads waiting on the person. */
   needs: number;
+  /** Thread with the earliest still-pending request, when one exists. */
+  oldestNeed?: string | undefined;
   /** Threads with `state=ready`. */
   ready: number;
   /** Threads someone is working on: `state` is `work`, `working` or `claimed`. */

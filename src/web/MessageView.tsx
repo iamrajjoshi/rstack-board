@@ -1,16 +1,23 @@
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Message } from '../shared/types';
-import { timeAgo } from './format';
 import { Avatar } from './marks';
+import './conversation.css';
+
+const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 
 /** A message's Markdown. Rendered without raw HTML: message text is untrusted input from agents. */
 export function MessageText({ text }: { text: string }) {
   return (
-    <div className="text">
+    <div className="text message-markdown">
       <Markdown
         remarkPlugins={[remarkGfm]}
         components={{
+          table: ({ node: _node, ...props }) => (
+            <div className="markdown-table">
+              <table {...props} />
+            </div>
+          ),
           a: ({ node: _node, ...props }) => (
             <a
               {...props}
@@ -41,12 +48,17 @@ export function MessageFrame({
 }) {
   return (
     <>
-      <Avatar name={message.author} />
+      <Avatar name={message.author} via={message.via} />
       <div className="body">
-        <div className="meta">
-          <span className="author">{message.author}</span>
+        <div className="message-byline">
+          <span className="author" title={message.author}>
+            {message.author}
+          </span>
           {where && <span className="where">in #{where}</span>}
-          <time title={new Date(time).toLocaleString()}>{timeAgo(time)}</time>
+          <time dateTime={time} title={new Date(time).toLocaleString()}>
+            {time !== message.createdAt && 'Updated '}
+            {clock.format(new Date(time))}
+          </time>
         </div>
         {children}
       </div>
