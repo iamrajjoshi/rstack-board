@@ -1,9 +1,8 @@
 import {
   Activity,
-  CheckCheck,
+  ListTodo,
   ChevronDown,
   ChevronRight,
-  Folder,
   Hash,
   Inbox,
   Monitor,
@@ -219,11 +218,24 @@ export function Sidebar({
         <span className="rail-wordmark">rstack</span>
         <span className="rail-product">Board</span>
       </div>
-      <div className="rail-scroll">
-        <div className="rail-section-heading">
-          <h2>Channels</h2>
-          <ChannelOpener channels={channels} onNavigate={onNavigate} />
-        </div>
+      <div className="rail-views">
+        {viewItem(
+          'needs',
+          <Inbox size={16} />,
+          'Needs you',
+          channels.reduce((sum, c) => sum + c.needs, 0),
+        )}
+        {viewItem('activity', <Activity size={16} />, 'Activity')}
+        {viewItem('tasks', <ListTodo size={16} />, 'Tasks', openTasks)}
+      </div>
+      <div className="rail-section-heading">
+        <h2>Channels</h2>
+        <ChannelOpener channels={channels} onNavigate={onNavigate} />
+      </div>
+      <div className="rail-scroll" role="group" aria-label="Channel list">
+        {groups.has('') && (
+          <div className="rail-flat">{groups.get('')?.map((channel) => channelItem(channel))}</div>
+        )}
         {[...groups].map(([group, members]) => {
           if (!group) return null;
           const folded = collapsed.has(group);
@@ -242,24 +254,6 @@ export function Sidebar({
               <div className="rail-group-head">
                 <button
                   type="button"
-                  className="rail-item rail-group-name"
-                  title={group}
-                  aria-description={summary || undefined}
-                  aria-current={
-                    view.kind === 'channel' && view.channel === path ? 'page' : undefined
-                  }
-                  onClick={() => onNavigate({ kind: 'channel', channel: path })}
-                >
-                  <Folder size={15} aria-hidden="true" />
-                  <HandleName name={group} />
-                  {folded && pending > 0 && (
-                    <span className="rail-count" aria-label={`${pending} unanswered`}>
-                      {pending}
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
                   className="rail-fold"
                   aria-label={`${folded ? 'Expand' : 'Collapse'} ${group}`}
                   aria-expanded={!folded}
@@ -276,6 +270,23 @@ export function Sidebar({
                 >
                   {folded ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                 </button>
+                <button
+                  type="button"
+                  className="rail-item rail-group-name"
+                  title={group}
+                  aria-description={summary || undefined}
+                  aria-current={
+                    view.kind === 'channel' && view.channel === path ? 'page' : undefined
+                  }
+                  onClick={() => onNavigate({ kind: 'channel', channel: path })}
+                >
+                  <HandleName name={group} />
+                  {folded && pending > 0 && (
+                    <span className="rail-count" aria-label={`${pending} unanswered`}>
+                      {pending}
+                    </span>
+                  )}
+                </button>
               </div>
               <div id={`channels-${group}`} className="rail-tree" hidden={folded}>
                 {members.map((channel) => channelItem(channel, path))}
@@ -283,19 +294,6 @@ export function Sidebar({
             </div>
           );
         })}
-        {groups.has('') && (
-          <div className="rail-flat">{groups.get('')?.map((channel) => channelItem(channel))}</div>
-        )}
-        <div className="rail-views">
-          {viewItem(
-            'needs',
-            <Inbox size={16} />,
-            'Needs you',
-            channels.reduce((sum, c) => sum + c.needs, 0),
-          )}
-          {viewItem('activity', <Activity size={16} />, 'Activity')}
-          {viewItem('tasks', <CheckCheck size={16} />, 'Tasks', openTasks)}
-        </div>
       </div>
       <footer className="rail-footer">
         <span className="rail-person" aria-hidden="true">

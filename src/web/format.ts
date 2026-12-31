@@ -1,8 +1,14 @@
-import { type ChannelSummary, type Labels, STATE_LABEL, type ThreadSummary } from '../shared/types';
+import {
+  type ChannelSummary,
+  type Labels,
+  type Message,
+  STATE_LABEL,
+  type ThreadSummary,
+} from '../shared/types';
 
 export type View =
   | { kind: 'needs' }
-  | { kind: 'activity' }
+  | { kind: 'activity'; mine?: boolean }
   | { kind: 'tasks' }
   /** A channel, or a subtree when the path ends in `/`. */
   | { kind: 'channel'; channel: string };
@@ -29,12 +35,18 @@ export function parseRoute(hash: string): Route {
   if (path.startsWith('c/')) {
     return { view: { kind: 'channel', channel: path.slice(2) }, threadId };
   }
+  if (path === 'activity/to-me') return { view: { kind: 'activity', mine: true }, threadId };
   const kind = path === 'activity' || path === 'tasks' ? path : 'needs';
   return { view: { kind }, threadId };
 }
 
 export function formatRoute({ view, threadId }: Route): string {
-  const path = view.kind === 'channel' ? `c/${view.channel}` : view.kind;
+  const path =
+    view.kind === 'channel'
+      ? `c/${view.channel}`
+      : view.kind === 'activity' && view.mine
+        ? 'activity/to-me'
+        : view.kind;
   return `#/${path}${threadId ? `?thread=${threadId}` : ''}`;
 }
 
@@ -48,13 +60,17 @@ export function splitHandle(name: string): { base: string; hash: string } {
   return match?.[1] && match[2] ? { base: match[1], hash: match[2] } : { base: name, hash: '' };
 }
 
-/** Splits the filter box into label filters (`state=ready`) and free text. */
-export function parseFilter(input: string): { labels: string[]; text: string } {
-  const words = input.split(/\s+/).filter(Boolean);
-  return {
-    labels: words.filter((word) => /^[a-z][a-z0-9_.-]*=./.test(word)),
-    text: words.filter((word) => !/^[a-z][a-z0-9_.-]*=./.test(word)).join(' '),
-  };
+/** Split the view filter into free text, key=value labels and an optional exact recipient. */
+export function parseFilter(input: string): { labels: string[]; text: string; to?: string } {
+  const labels: string[] = [];
+  const text: string[] = [];
+  let to: string | undefined;
+  for (const word of input.split(/\s+/).filter(Boolean)) {
+    if (word.startsWith('to:') && word.length > 3) to = word.slice(3);
+    else if (/^[a-z][a-z0-9_.-]*=./.test(word)) labels.push(word);
+    else text.push(word);
+  }
+  return { labels, text: text.join(' '), ...(to && { to }) };
 }
 
 /** `now`, `40s`, `5m`, `3h`, `2d`: how long ago `iso` was. */
@@ -98,6 +114,21 @@ export function oneLine(text: string): string {
     .replace(/[*`>]|#+(?=\s)/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/** CLI check-in roots include an author signature that the UI already renders. */
+export function messageBody(message: Message): string {
+  const signature = `**${message.author}**\n\n`;
+  return message.via === 'cli' &&
+    message.id === message.threadId &&
+    message.text.startsWith(signature)
+    ? message.text.slice(signature.length)
+    : message.text;
+}
+
+/** First content line for a compact list or heading. */
+export function subjectLine(message: Message): string {
+  return oneLine(messageBody(message).trimStart().split('\n')[0] ?? '');
 }
 
 // States a thread has left for good; everything else is still open.

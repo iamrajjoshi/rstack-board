@@ -64,40 +64,54 @@ export function createApp({ store, person, webRoot = defaultWebRoot() }: AppOpti
     c.json({ ok: true, version: packageVersion, stateDir: stateDir(), person }),
   );
 
+  app.get('/api/participants', (c) => c.json({ participants: store.participants() }));
+
   app.get('/api/channels', (c) => c.json({ channels: store.channels() }));
 
   app.get('/api/threads', (c) =>
-    c.json({
-      threads: store.listThreads(
+    c.json(
+      store.readThreads(
         {
           channel: c.req.query('channel'),
           labels: c.req.queries('label'),
           text: c.req.query('text'),
+          to: c.req.query('to'),
           limit: 500,
         },
         c.req.query('order') === 'posted' ? 'm.seq DESC' : undefined,
       ),
-      cursor: store.lastCursor(),
-    }),
+    ),
   );
 
   app.get('/api/threads/:id', (c) => c.json(store.getThread(c.req.param('id'))));
 
   app.post('/api/threads', async (c) => {
-    const body = await c.req.json<{ channel: string; text: string; labels?: Labels }>();
+    const body = await c.req.json<{
+      channel: string;
+      text: string;
+      to?: string;
+      labels?: Labels;
+    }>();
     const { message } = store.post({
       channel: body.channel,
       text: body.text,
       author: person,
       labels: body.labels,
+      to: body.to,
       via: 'web',
     });
     return c.json(store.getThread(message.id));
   });
 
   app.post('/api/threads/:id/replies', async (c) => {
-    const body = await c.req.json<{ text: string }>();
-    store.reply({ id: c.req.param('id'), text: body.text, author: person, via: 'web' });
+    const body = await c.req.json<{ text: string; to?: string }>();
+    store.reply({
+      id: c.req.param('id'),
+      text: body.text,
+      to: body.to,
+      author: person,
+      via: 'web',
+    });
     return c.json(store.getThread(c.req.param('id')));
   });
 

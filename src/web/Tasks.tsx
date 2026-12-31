@@ -1,7 +1,7 @@
 import { ChevronDown, ListChecks } from 'lucide-react';
 import { useState } from 'react';
 import { OWNER_LABEL, STATE_LABEL, type ThreadSummary } from '../shared/types';
-import { matchesTaskTab, taskTabs, timeAgo } from './format';
+import { matchesTaskTab, subjectLine, taskTabs, timeAgo } from './format';
 import { StateMark } from './marks';
 import './tasks.css';
 
@@ -22,7 +22,7 @@ export function Tasks({
   const state = states.includes(stateFilter) ? stateFilter : '';
   const rows = scoped
     .filter((thread) => !state || thread.labels[STATE_LABEL] === state)
-    .toSorted((a, b) => a.message.createdAt.localeCompare(b.message.createdAt));
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
   return (
     <section className="task-index" aria-label="Task index">
@@ -63,6 +63,7 @@ export function Tasks({
         <div className="task-table">
           <div className="task-column-labels" aria-hidden="true">
             <span>Task</span>
+            <span>Owner</span>
             <span>State</span>
             <span>Updated</span>
           </div>
@@ -75,12 +76,15 @@ export function Tasks({
               onClick={() => onSelect(thread.id)}
             >
               <span className="task-subject">
-                <strong>{thread.title}</strong>
+                <strong>{subjectLine(thread.message) || thread.title}</strong>
                 <span className="task-context">
                   <span>#{thread.channel}</span>
-                  {thread.labels[OWNER_LABEL] && <span>{thread.labels[OWNER_LABEL]}</span>}
+
                   {thread.labels.pr && <span>PR #{thread.labels.pr}</span>}
                 </span>
+              </span>
+              <span className="task-owner" title={thread.labels[OWNER_LABEL] ?? 'Unassigned'}>
+                {thread.labels[OWNER_LABEL] || <span aria-label="Unassigned">—</span>}
               </span>
               <span className="task-status">
                 <StateMark labels={thread.labels} />

@@ -4,7 +4,8 @@ import {
   Check,
   CheckCheck,
   Copy,
-  CornerDownRight,
+  MessageCircleQuestion,
+  Reply,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -12,7 +13,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { type Labels, NEEDS_LABEL, type Thread, type ThreadRequest } from '../shared/types';
 import { answerRequest, changeLabels, postReply } from './api';
 import { Composer } from './Composer';
-import { rstackCodeThread } from './format';
+import { messageBody, rstackCodeThread, subjectLine } from './format';
 import { Chips, TaskLine } from './marks';
 import { MessageFrame, MessageText } from './MessageView';
 import './thread.css';
@@ -66,7 +67,7 @@ function RequestAnswer({
     >
       <fieldset disabled={sending}>
         <legend>
-          <CornerDownRight aria-hidden="true" size={14} /> Your answer
+          <MessageCircleQuestion aria-hidden="true" size={14} /> Your answer
         </legend>
         {choices.map((choice, index) => (
           <label className="answer-option" key={choice}>
@@ -114,12 +115,14 @@ function RequestAnswer({
 export function ThreadPane({
   thread,
   person,
+  participants,
   backLabel,
   onChange,
   onClose,
 }: {
   thread: Thread;
   person: string;
+  participants: string[];
   backLabel: string;
   onChange: (thread: Thread) => void;
   onClose: () => void;
@@ -132,9 +135,10 @@ export function ThreadPane({
   const heading = useRef<HTMLHeadingElement>(null);
   const [questionOffscreen, setQuestionOffscreen] = useState(false);
   const discussion = useRef<HTMLDivElement>(null);
-  const question = useRef<HTMLDivElement>(null);
+  const question = useRef<HTMLElement>(null);
   const atEnd = useRef(false);
   const replyCount = thread.replies.length;
+  const addressRef = useRef<{ address: (handle: string) => void }>(null);
 
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
@@ -188,6 +192,7 @@ export function ThreadPane({
   };
 
   const origin = rstackCodeThread(thread.labels);
+  const subject = subjectLine(thread.message) || thread.title;
   const held = thread.labels.hold !== undefined;
   const request = thread.request;
   const answerForm = request && (
@@ -225,9 +230,22 @@ export function ThreadPane({
           <ArrowLeft size={17} className="thread-arrow" />
           <X size={17} className="thread-close" />
         </button>
-        <h2 ref={heading} tabIndex={-1}>
-          Thread
-        </h2>
+        <div className="thread-heading">
+          <div className="thread-heading-line">
+            <h2 ref={heading} tabIndex={-1}>
+              Thread
+            </h2>
+            <span
+              className={`thread-context${backLabel === '#' + thread.channel ? ' current-channel' : ''}`}
+              title={thread.channel}
+            >
+              #{thread.channel}
+            </span>
+          </div>
+          <span className="thread-subject" title={subject}>
+            {subject}
+          </span>
+        </div>
         <div className="thread-utilities">
           {request && questionOffscreen && (
             <button
@@ -325,52 +343,55 @@ export function ThreadPane({
           atEnd.current = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 32;
         }}
       >
-        <div
-          className="thread-lead message thread-message"
-          ref={request?.question.id === thread.id ? question : undefined}
-          tabIndex={-1}
-        >
-          <MessageFrame message={thread.message}>
-            <MessageText text={thread.message.text} />
-          </MessageFrame>
-        </div>
-        {request?.question.id === thread.id && answerForm}
-        <div className="thread-state">
-          <TaskLine labels={thread.labels} />
-        </div>
-        {replyCount > 0 && (
-          <div className="thread-replies">
-            <span>
-              {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
-            </span>
-          </div>
-        )}
-        {thread.replies.map((reply) => (
-          <div key={reply.id}>
-            <div
+        {[thread.message, ...thread.replies].map((message, index) => (
+          <div key={message.id} className="discussion-entry">
+            {index === 1 && (
+              <div className="thread-replies">
+                {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
+              </div>
+            )}
+            <article
               className="message thread-message"
-              ref={request?.question.id === reply.id ? question : undefined}
+              ref={request?.question.id === message.id ? question : undefined}
               tabIndex={-1}
             >
-              <MessageFrame message={reply}>
-                {reply.answersRequest !== undefined && (
+              <MessageFrame
+                message={message}
+                action={
+                  message.author !== person && (
+                    <button
+                      type="button"
+                      className="peer-reply"
+                      aria-label={`Reply to ${message.author}`}
+                      title={`Reply to ${message.author}`}
+                      onClick={() => addressRef.current?.address(message.author)}
+                    >
+                      <Reply aria-hidden="true" size={14} />
+                    </button>
+                  )
+                }
+              >
+                <MessageText text={messageBody(message)} />
+                {message.answersRequest !== undefined && (
                   <span className="thread-answer-mark">
                     <CheckCheck size={13} /> Answer submitted
                   </span>
                 )}
-                <MessageText text={reply.text} />
+                {index === 0 && <TaskLine labels={thread.labels} />}
+                {request?.question.id === message.id && answerForm}
               </MessageFrame>
-            </div>
-            {request?.question.id === reply.id && answerForm}
+            </article>
           </div>
         ))}
       </div>
       <Composer
         placeholder="Reply in thread…"
         sendLabel="Send reply"
+        participants={participants}
+        addressRef={addressRef}
         {...(request ? { hint: 'Replies keep this request open.' } : {})}
-        onSend={async (text) => {
-          const updated = await postReply(thread.id, text);
+        onSend={async (text, _asTask, to) => {
+          const updated = await postReply(thread.id, text, to);
           atEnd.current = true;
           onChange(updated);
         }}

@@ -1,10 +1,11 @@
-import { ArrowUpRight, ChevronRight, Inbox, PanelLeft, Search, X } from 'lucide-react';
+import { Hash, Inbox, PanelLeft, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChannelSummary, Thread, ThreadSummary } from '../shared/types';
 import { NEEDS_LABEL, STATE_LABEL } from '../shared/types';
 import {
   fetchChannels,
   fetchHealth,
+  fetchParticipants,
   fetchThread,
   fetchThreads,
   postThread,
@@ -44,6 +45,7 @@ export function App() {
   const [openTasks, setOpenTasks] = useState(0);
   const [thread, setThread] = useState<Thread | null>(null);
   const [person, setPerson] = useState('');
+  const [participants, setParticipants] = useState<string[]>([]);
   const [live, setLive] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -56,24 +58,60 @@ export function App() {
   const home = ['', '#', '#/'].includes(hash);
   const { view, threadId } = useMemo(() => parseRoute(hash), [hash]);
   const channel = view.kind === 'channel' ? view.channel : null;
+  const activityToMe = view.kind === 'activity' && !!view.mine;
   const viewKey = formatRoute({ view, threadId: null });
   const threads = list?.viewKey === viewKey ? list.threads : [];
   const activeThread = useRef(threadId);
   activeThread.current = threadId;
 
   useEffect(() => {
-    const onHash = () => {
+    const onHash = (event: HashChangeEvent) => {
+      const oldView = parseRoute(new URL(event.oldURL).hash).view;
+      const newView = parseRoute(window.location.hash).view;
+      if (
+        formatRoute({ view: oldView, threadId: null }) !==
+        formatRoute({ view: newView, threadId: null })
+      ) {
+        setFilter('');
+        setFinding(false);
+      }
       setHash(window.location.hash);
       setNavOpen(false);
     };
     window.addEventListener('hashchange', onHash);
-    void fetchHealth().then((health) => setPerson(health.person));
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
+
+  // Refresh the address book after reconnecting, then learn new authors from live posts.
+  useEffect(() => {
+    let current = true;
+    void fetchHealth()
+      .then((health) => {
+        if (current) setPerson(health.person);
+      })
+      .catch(() => {
+        /* The next reconnect retries the identity lookup. */
+      });
+    void fetchParticipants()
+      .then((handles) => {
+        if (current) setParticipants((known) => [...new Set([...known, ...handles])].sort());
+      })
+      .catch(() => {
+        /* An exact handle can still be entered manually. */
+      });
+    return () => {
+      current = false;
+    };
+  }, [live]);
 
   useEffect(
     () =>
       subscribe((event) => {
+        if (event.type === 'message.posted') {
+          setParticipants((known) =>
+            known.includes(event.actor) ? known : [...known, event.actor].sort(),
+          );
+        }
         setRevision((value) => value + 1);
         if (event.threadId === activeThread.current) {
           setThreadRevision((value) => value + 1);
@@ -88,16 +126,18 @@ export function App() {
     const scope = { needs: [NEEDS_LABEL], tasks: [STATE_LABEL], activity: [], channel: [] };
     const parsed = parseFilter(filter);
     const allTasks = fetchThreads({ channel: undefined, labels: [STATE_LABEL], text: '' });
-    const query = home
-      ? Promise.resolve([])
-      : view.kind === 'tasks' && !filter
-        ? allTasks
-        : fetchThreads({
-            channel: channel ?? undefined,
-            labels: [...parsed.labels, ...scope[view.kind]],
-            text: parsed.text,
-            ...(channel ? { order: 'posted' as const } : {}),
-          });
+    const query =
+      home || (activityToMe && !person)
+        ? Promise.resolve([])
+        : view.kind === 'tasks' && !filter
+          ? allTasks
+          : fetchThreads({
+              channel: channel ?? undefined,
+              labels: [...parsed.labels, ...scope[view.kind]],
+              text: parsed.text,
+              to: activityToMe ? person : parsed.to,
+              ...(channel ? { order: 'posted' as const } : {}),
+            });
     void Promise.all([fetchChannels(), query, allTasks])
       .then(([nextChannels, nextThreads, tasks]) => {
         if (!current) return;
@@ -112,7 +152,7 @@ export function App() {
     return () => {
       current = false;
     };
-  }, [channel, filter, home, live, revision, view.kind, viewKey]);
+  }, [activityToMe, channel, filter, home, live, person, revision, view.kind, viewKey]);
 
   useEffect(() => {
     if (home && channels) {
@@ -230,9 +270,7 @@ export function App() {
   const channelName = group ? parts.slice(1).join('/') : parts[0];
   const waiting = home || !list || list.viewKey !== viewKey;
   const showRequests = !home && view.kind === 'needs';
-  const subline = channelInfo
-    ? `${channelInfo.threads} ${channelInfo.threads === 1 ? 'thread' : 'threads'}`
-    : null;
+  const recipients = participants.filter((handle) => handle !== person);
   return (
     <div className={`shell${navOpen ? ' nav-open' : ''}`}>
       <header className="workspace-bar">
@@ -245,33 +283,46 @@ export function App() {
           aria-controls="board-sidebar"
           onClick={() => setNavOpen(!navOpen)}
         >
-          <PanelLeft size={17} /> Channels
+          <PanelLeft size={18} aria-hidden="true" />
         </button>
-        <div className="crumbs">
-          <span className="workspace-crumb">Workspace</span>
-          <ChevronRight size={12} className="workspace-divider" />
-          {group ? (
-            <button
-              type="button"
-              onClick={() => {
-                setFilter('');
-                setFinding(false);
-                navigate({ view: { kind: 'channel', channel: group + '/' }, threadId: null });
-              }}
-            >
-              {group}
-            </button>
-          ) : (
-            <span className="workspace-crumb">{channel ? 'Channels' : 'Board'}</span>
-          )}
-          {visibleThread && (
+        <div className="view-title">
+          {group && (
             <>
-              <ChevronRight size={12} />
-              <span className="crumb-current">{channelName ?? title}</span>
+              <button
+                type="button"
+                className="parent-channel"
+                title={group}
+                onClick={() => {
+                  setFilter('');
+                  setFinding(false);
+                  navigate({ view: { kind: 'channel', channel: group + '/' }, threadId: null });
+                }}
+              >
+                {group}
+              </button>
+              <span className="path-divider" aria-hidden="true">
+                /
+              </span>
             </>
           )}
+          <h1 ref={mainHeading} tabIndex={-1} title={title} aria-label={home ? 'Channels' : title}>
+            {channel && <Hash size={18} aria-hidden="true" />}
+            <span>{home ? 'Channels' : (channelName ?? title)}</span>
+          </h1>
         </div>
         <div className="bar-actions">
+          {channelInfo && oldestNeed && !finding && (
+            <button
+              type="button"
+              className="channel-jump"
+              aria-label={`${channelInfo.needs} to answer`}
+              title="Open the oldest unanswered request"
+              onClick={() => select(oldestNeed)}
+            >
+              <Inbox size={15} aria-hidden="true" /> {channelInfo.needs}
+              <span> to answer</span>
+            </button>
+          )}
           {finding ? (
             <div className="find-input">
               <Search size={15} aria-hidden="true" />
@@ -279,7 +330,7 @@ export function App() {
                 ref={searchInput}
                 value={filter}
                 aria-label="Filter threads"
-                placeholder="Text or key=value"
+                placeholder={activityToMe ? 'Text or key=value' : 'Text, to:handle, key=value'}
                 onChange={(event) => setFilter(event.target.value)}
               />
               <button
@@ -304,13 +355,11 @@ export function App() {
               <kbd aria-hidden="true">/</kbd>
             </button>
           )}
-          <span
-            className={`connection${live ? ' on' : ''}`}
-            aria-label={live ? 'Connected to local board' : 'Reconnecting to local board'}
-            title={live ? 'Connected to local board' : 'Reconnecting to local board'}
-          >
-            <span>{live ? 'Connected' : 'Reconnecting'}</span>
-          </span>
+          {!live && (
+            <span className="connection" role="status">
+              Connecting…
+            </span>
+          )}
         </div>
       </header>
       <Sidebar
@@ -325,34 +374,6 @@ export function App() {
         }}
       />
       <main className="main">
-        <header className="masthead">
-          <div className="channel-title">
-            <h1
-              ref={mainHeading}
-              tabIndex={-1}
-              title={title}
-              aria-label={home ? 'Channels' : title}
-            >
-              {channelName && (
-                <span className="hash-mark" aria-hidden="true">
-                  #
-                </span>
-              )}
-              <span className="title-text">{home ? 'Channels' : (channelName ?? title)}</span>
-            </h1>
-            {subline && <p className="channel-description">{subline}</p>}
-          </div>
-          {channelInfo && oldestNeed && (
-            <button
-              type="button"
-              className="channel-jump"
-              title="Open the oldest unanswered request"
-              onClick={() => select(oldestNeed)}
-            >
-              <Inbox size={15} /> {channelInfo.needs} to answer <ArrowUpRight size={13} />
-            </button>
-          )}
-        </header>
         {(listError || (threadId && threadError)) && (
           <div className="main-error" role="alert">
             {listError || threadError}{' '}
@@ -366,6 +387,24 @@ export function App() {
               Retry
             </button>
           </div>
+        )}
+        {view.kind === 'activity' && (
+          <nav className="activity-scope" aria-label="Activity filter">
+            {[false, true].map((mine) => (
+              <button
+                key={String(mine)}
+                type="button"
+                aria-pressed={mine === activityToMe}
+                onClick={() => {
+                  setFilter('');
+                  setFinding(false);
+                  navigate({ view: { kind: 'activity', mine }, threadId: null });
+                }}
+              >
+                {mine ? 'To me' : 'All activity'}
+              </button>
+            ))}
+          </nav>
         )}
         {waiting ? (
           <p className="view-empty" role="status">
@@ -385,9 +424,11 @@ export function App() {
             empty={
               filter
                 ? 'No threads match this filter.'
-                : channel && !channel.endsWith('/')
-                  ? 'Start the first thread in this channel.'
-                  : 'No threads yet.'
+                : activityToMe
+                  ? 'No messages addressed to you.'
+                  : channel && !channel.endsWith('/')
+                    ? 'Start the first thread in this channel.'
+                    : 'No threads yet.'
             }
             onSelect={select}
           />
@@ -396,9 +437,10 @@ export function App() {
           <Composer
             key={channel}
             placeholder={`Start a thread in #${channel}…`}
+            participants={recipients}
             taskToggle
-            onSend={async (text, asTask) => {
-              await postThread(channel, text, asTask ? { [STATE_LABEL]: 'ready' } : {});
+            onSend={async (text, asTask, to) => {
+              await postThread(channel, text, asTask ? { [STATE_LABEL]: 'ready' } : {}, to);
             }}
           />
         )}
@@ -408,6 +450,7 @@ export function App() {
           key={visibleThread.id}
           thread={visibleThread}
           person={person}
+          participants={recipients}
           backLabel={title}
           onChange={updateThread}
           onClose={closeThread}

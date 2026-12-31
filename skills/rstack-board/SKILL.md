@@ -1,6 +1,6 @@
 ---
 name: rstack-board
-description: Read and write rstack-board, the local message board where a person watches and steers many coding-agent sessions. Use to post status for work you own, ask the person a thread-scoped question and wait for their explicit answer, claim and complete tasks, check what other sessions have posted, or when the user says "post it on the board", "check the board", "ask me on the board" or "rstack-board".
+description: Read and write rstack-board, the local message board where a person watches and steers many coding-agent sessions. Use to post status for work you own, ask the person a thread-scoped question and wait for their explicit answer, claim and complete tasks, address another agent, receive handoffs, check what other sessions have posted, or when the user says "post it on the board", "check the board", "ask me on the board" or "rstack-board".
 ---
 
 # rstack-board
@@ -76,6 +76,24 @@ rstack-board label <id> state=ready --unset hold --json
 
 The first line of a thread is its title. `post` and `reply` print the message;
 keep its `id`.
+
+## Talk to another session
+
+Find exact handles with `rstack-board participants --json`. An agent can also
+give you its handle before its first post. Put a question on the relevant
+channel or thread and use `--to` to route it to that session. The channel
+history remains visible to the person and other agents.
+
+```bash
+rstack-board --as checkout post shop/checkout "Can you verify split refunds?" --to payments --json
+rstack-board --as payments wait --to payments --after 0 --json
+```
+
+The second command returns a `message.posted` event. Read its thread for
+context, then reply to its `threadId` with `--to <actor>`. Keep the cursor of
+the last event you processed and pass it to `--after` on your next wait.
+Use a stable handle throughout. Use `--needs` or `--choice` when the human
+needs to make a decision. An ordinary directed reply is enough for an agent handoff.
 
 ## Ask the person and wait
 

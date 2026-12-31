@@ -27,7 +27,7 @@ import {
 } from './types';
 
 /** Version of the table layout below; bumped whenever it changes. Reported by `status --json`. */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS messages (
@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at TEXT NOT NULL,
   idempotency_key TEXT UNIQUE,
   via TEXT NOT NULL DEFAULT 'cli',
-  answers_request INTEGER
+  answers_request INTEGER,
+  recipient TEXT
 );
 CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, seq);
 CREATE TABLE IF NOT EXISTS labels (
@@ -69,6 +70,7 @@ const ADDED_COLUMNS = [
   { table: 'messages', column: 'via', definition: "TEXT NOT NULL DEFAULT 'cli'" },
   { table: 'events', column: 'via', definition: "TEXT NOT NULL DEFAULT 'cli'" },
   { table: 'messages', column: 'answers_request', definition: 'INTEGER' },
+  { table: 'messages', column: 'recipient', definition: 'TEXT' },
 ];
 
 const MAX_TEXT_LENGTH = 10_000;
@@ -95,6 +97,8 @@ export interface ThreadFilter {
   text?: string | undefined;
   /** Only threads with a message by this author. */
   by?: string | undefined;
+  /** Only threads with a message addressed to this exact handle. */
+  to?: string | undefined;
   /** Only threads with a message written this way (by `by`, when both are given). */
   via?: Via | undefined;
   limit?: number | undefined;
@@ -134,6 +138,9 @@ export class Store {
     this.transaction(() => {
       this.db.exec(SCHEMA);
       this.addMissingColumns();
+      this.db.exec(
+        'CREATE INDEX IF NOT EXISTS messages_recipient ON messages(recipient, thread_id, seq) WHERE recipient IS NOT NULL',
+      );
       this.db.exec(
         'CREATE UNIQUE INDEX IF NOT EXISTS messages_answer ON messages(answers_request) WHERE answers_request IS NOT NULL',
       );
@@ -179,6 +186,7 @@ export class Store {
     channel: string;
     text: string;
     author: string;
+    to?: string | undefined;
     labels?: Labels | undefined;
     choices?: string[] | undefined;
     idempotencyKey?: string | undefined;
@@ -214,6 +222,7 @@ export class Store {
     id: string;
     text: string;
     author: string;
+    to?: string | undefined;
     idempotencyKey?: string | undefined;
     via?: Via | undefined;
   }): {
@@ -456,7 +465,7 @@ export class Store {
   }
 
   /** Threads matching the filter, most recently active first unless `orderBy` says otherwise. */
-  listThreads(filter: ThreadFilter = {}, orderBy = 'last_cursor DESC'): ThreadSummary[] {
+  listThreads(filter: ThreadFilter = {}, orderBy?: string): ThreadSummary[] {
     const where = ['m.id = m.thread_id'];
     const params: SQLInputValue[] = [];
     if (filter.channel) {
@@ -482,21 +491,72 @@ export class Store {
       );
       params.push(`%${escapeLike(filter.text)}%`);
     }
-    if (filter.by || filter.via) {
+    // For directed views, retain the matching message even when later replies go to someone else.
+    let addressedJoin = '';
+    let addressedColumn = '';
+    const matchParams: SQLInputValue[] = [];
+    if (filter.to !== undefined) {
+      const match = ['recipient = ?'];
+      matchParams.push(filter.to);
+      if (filter.by) {
+        match.push('author = ?');
+        matchParams.push(filter.by);
+      }
+      if (filter.via) {
+        match.push('via = ?');
+        matchParams.push(filter.via);
+      }
+      addressedJoin = `JOIN (SELECT thread_id, MAX(seq) AS matched_seq FROM messages
+        WHERE ${match.join(' AND ')} GROUP BY thread_id) addressed ON addressed.thread_id = m.id`;
+      addressedColumn = ', addressed.matched_seq';
+    } else if (filter.by || filter.via) {
       const author = filter.by ? 'AND a.author = ?' : '';
       const via = filter.via ? 'AND a.via = ?' : '';
       where.push(`EXISTS (SELECT 1 FROM messages a WHERE a.thread_id = m.id ${author} ${via})`);
-      params.push(...[filter.by, filter.via].filter((value) => value !== undefined));
+      if (filter.by) params.push(filter.by);
+      if (filter.via) params.push(filter.via);
     }
+    const order = orderBy ?? (addressedJoin ? 'matched_seq DESC' : 'last_cursor DESC');
     return this.transaction(() => {
       const rows = this.db
         .prepare(
           `SELECT m.*, (SELECT MAX(cursor) FROM events e WHERE e.thread_id = m.id) AS last_cursor
-         FROM messages m WHERE ${where.join(' AND ')} ORDER BY ${orderBy} LIMIT ?`,
+           ${addressedColumn} FROM messages m ${addressedJoin} WHERE ${where.join(' AND ')}
+           ORDER BY ${order} LIMIT ?`,
         )
-        .all(...params, filter.limit ?? 50);
-      return rows.map((row) => this.summarize(toMessage(row)));
+        .all(...matchParams, ...params, filter.limit ?? 50);
+      return rows.map((row) => {
+        const thread = this.summarize(toMessage(row));
+        if (row.matched_seq !== undefined) {
+          thread.addressedMessage = toMessage(
+            this.row('SELECT * FROM messages WHERE seq = ?', int(row, 'matched_seq')),
+          );
+        }
+        return thread;
+      });
     }, 'read');
+  }
+
+  /** A consumer can continue after this cursor without skipping a concurrent post. */
+  readThreads(
+    filter: ThreadFilter,
+    orderBy?: string,
+  ): { threads: ThreadSummary[]; cursor: number } {
+    return this.transaction(
+      () => ({
+        threads: this.listThreads(filter, orderBy),
+        cursor: this.lastCursor(),
+      }),
+      'read',
+    );
+  }
+
+  /** Handles which have actually written a message, including browser authors. */
+  participants(): string[] {
+    return this.db
+      .prepare('SELECT DISTINCT author FROM messages ORDER BY author')
+      .all()
+      .map((row) => str(row, 'author'));
   }
 
   /** The whole thread that message `id` belongs to. */
@@ -702,6 +762,7 @@ export class Store {
     threadId: string | undefined;
     text: string;
     author: string;
+    to?: string | undefined;
     idempotencyKey?: string | undefined;
     via?: Via | undefined;
     answersRequest?: number;
@@ -725,12 +786,22 @@ export class Store {
     if (!input.author.trim()) {
       throw new BoardError('invalid_author', 'Author handle is empty.');
     }
+    if (
+      input.to !== undefined &&
+      (typeof input.to !== 'string' || !input.to.trim() || /[\r\n]/.test(input.to))
+    ) {
+      throw new BoardError(
+        'invalid_recipient',
+        'The recipient must be a nonempty, single-line handle.',
+      );
+    }
     const id = `msg_${ulid().toLowerCase()}`;
     const message: Message = {
       id,
       threadId: input.threadId ?? id,
       channel: input.channel,
       author: input.author,
+      ...(input.to !== undefined ? { to: input.to } : {}),
       text,
       createdAt: new Date().toISOString(),
       via: input.via ?? 'cli',
@@ -738,8 +809,8 @@ export class Store {
     };
     this.db
       .prepare(
-        `INSERT INTO messages (id, thread_id, channel, author, text, created_at, idempotency_key, via, answers_request)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO messages (id, thread_id, channel, author, text, created_at, idempotency_key, via, answers_request, recipient)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         message.id,
@@ -751,6 +822,7 @@ export class Store {
         input.idempotencyKey ?? null,
         message.via,
         input.answersRequest ?? null,
+        message.to ?? null,
       );
     this.insertEvent('message.posted', message.threadId, message.channel, message.author, {
       messageId: message.id,
@@ -865,6 +937,12 @@ function matchesEvent(
   if (filter.by && event.actor !== filter.by) {
     return false;
   }
+  if (
+    filter.to !== undefined &&
+    (event.type !== 'message.posted' || event.message.to !== filter.to)
+  ) {
+    return false;
+  }
   if (filter.via && event.via !== filter.via) {
     return false;
   }
@@ -933,6 +1011,7 @@ function toMessage(row: Row): Message {
     threadId: str(row, 'thread_id'),
     channel: str(row, 'channel'),
     author: str(row, 'author'),
+    ...(typeof row.recipient === 'string' ? { to: row.recipient } : {}),
     text: str(row, 'text'),
     createdAt: str(row, 'created_at'),
     via: toVia(row),

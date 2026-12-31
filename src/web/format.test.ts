@@ -10,6 +10,7 @@ import {
   parseRoute,
   rstackCodeThread,
   splitHandle,
+  subjectLine,
   taskTabs,
   timeAgo,
 } from './format';
@@ -40,6 +41,8 @@ it('round-trips routes through the hash', () => {
   const route = { view: { kind: 'channel', channel: 'prs/' }, threadId: 'msg_1' } as const;
   expect(formatRoute(route)).toBe('#/c/prs/?thread=msg_1');
   expect(parseRoute(formatRoute(route))).toEqual(route);
+  const mine = { view: { kind: 'activity', mine: true }, threadId: 'msg_2' } as const;
+  expect(parseRoute(formatRoute(mine))).toEqual(mine);
   expect(parseRoute('#/tasks')).toEqual({ view: { kind: 'tasks' }, threadId: null });
   expect(parseRoute('')).toEqual({ view: { kind: 'needs' }, threadId: null });
 });
@@ -48,6 +51,14 @@ it('splits the filter box into label filters and text', () => {
   expect(parseFilter('state=ready|review gift cards owner=ui')).toEqual({
     labels: ['state=ready|review', 'owner=ui'],
     text: 'gift cards',
+  });
+});
+
+it('combines an exact recipient with label and text filters', () => {
+  expect(parseFilter('to:build/reviewer state=work check')).toEqual({
+    labels: ['state=work'],
+    text: 'check',
+    to: 'build/reviewer',
   });
 });
 
@@ -115,4 +126,14 @@ it('reopens a concrete channel and picks a writable home for new or stale prefer
   expect(homeChannel(channels, 'removed')).toBe('threads');
   expect(homeChannel(channels.slice(0, 1), null)).toBe('shop/checkout');
   expect(homeChannel([], 'removed')).toBe('threads');
+});
+
+it('uses the first content line for task and request subjects from check-ins', () => {
+  const message = { ...thread().message, text: '**coordinator**\n\n\n## Review **#2**\nDetails' };
+  expect(subjectLine(message)).toBe('Review #2');
+  expect(subjectLine({ ...message, via: 'web' })).toBe('coordinator');
+  expect(subjectLine({ ...message, id: 'reply' })).toBe('coordinator');
+  expect(subjectLine({ ...message, text: 'Review **coordinator**\nFollow-up' })).toBe(
+    'Review coordinator',
+  );
 });

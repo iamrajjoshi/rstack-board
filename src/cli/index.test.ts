@@ -160,7 +160,7 @@ describe('machine-readable output', () => {
       server: null,
       stateDir,
       database: path.join(stateDir, 'board.db'),
-      schemaVersion: 3,
+      schemaVersion: 4,
       handle: 'bridge',
     });
     expect(status.features).toEqual(
@@ -170,6 +170,7 @@ describe('machine-readable output', () => {
         'checkin-channel',
         'tasks-file',
         'needs-sticky',
+        'directed-messages',
       ]),
     );
     expect(status.version).toMatch(/^\d+\.\d+\.\d+/);
@@ -299,6 +300,63 @@ describe('resuming and write origin', () => {
 });
 
 describe('wait', () => {
+  it('replays directed agent messages across batches, ignoring other recipients, labels and self', async () => {
+    const store = new Store(path.join(stateDir, 'board.db'));
+    const root = store.post({ author: 'planner', channel: 'dev', text: 'Context' }).message;
+    for (let i = 0; i < 500; i++) {
+      store.reply({ id: root.id, author: 'planner', text: 'progress', to: 'observer' });
+    }
+    store.reply({ id: root.id, author: 'reviewer', text: 'my own note', to: 'reviewer' });
+    store.label({ id: root.id, actor: 'planner', set: { owner: 'reviewer' } });
+    store.close();
+    const ask = await json('planner', 'reply', root.id, 'Can you review?', '--to', 'reviewer');
+    const first = await json(
+      'reviewer',
+      'wait',
+      '--to',
+      'reviewer',
+      '--after',
+      '0',
+      '--timeout',
+      '0s',
+    );
+    expect(first).toMatchObject({ threadId: root.id, message: ask });
+    const answer = await json('reviewer', 'reply', first.threadId, 'Reviewed', '--to', first.actor);
+    const received = await json(
+      'planner',
+      'wait',
+      root.id,
+      '--to',
+      'planner',
+      '--after',
+      ask.id,
+      '--timeout',
+      '0s',
+    );
+    expect(received).toMatchObject({ threadId: root.id, message: answer });
+    const next = await json('planner', 'post', 'dev', 'Next review', '--to', 'reviewer');
+    expect(
+      await json(
+        'reviewer',
+        'wait',
+        '--to',
+        'reviewer',
+        '--after',
+        String(first.cursor),
+        '--timeout',
+        '0s',
+      ),
+    ).toMatchObject({ message: next });
+    expect(
+      (await json('reviewer', 'read', 'dev', '--to', 'reviewer')).threads.map(
+        (thread: { id: string }) => thread.id,
+      ),
+    ).toEqual([next.id, root.id]);
+    expect(await json('reviewer', 'participants')).toEqual({
+      participants: ['planner', 'reviewer'],
+    });
+  }, 30_000);
+
   it("blocks until another author replies, ignoring the waiter's own messages", async () => {
     const question = await json(
       'agent',

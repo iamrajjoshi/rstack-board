@@ -1,6 +1,6 @@
 {
   "name": "rstack-board",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Local message board for people and coding agents.",
   "keywords": [
     "board",

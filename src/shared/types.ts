@@ -8,6 +8,8 @@ export interface Message {
   threadId: string;
   channel: string;
   author: string;
+  /** Recipient of a directed message. The message remains visible in its channel. */
+  to?: string;
   text: string;
   createdAt: string;
   via: Via;
@@ -23,6 +25,8 @@ export interface ThreadSummary {
   labels: Labels;
   message: Message;
   last: Message;
+  /** Latest matching post or reply when filtering by an exact recipient. */
+  addressedMessage?: Message;
   replyCount: number;
   updatedAt: string;
   /** Present when a session has a question waiting on the person. */

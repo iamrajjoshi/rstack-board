@@ -1,3 +1,4 @@
+import { ArrowRight } from 'lucide-react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Message } from '../shared/types';
@@ -34,16 +35,16 @@ export function MessageText({ text }: { text: string }) {
   );
 }
 
-/** The avatar and `author · where · time` line shared by the feed and the thread pane. */
+/** Sender, explicit addressee and timestamp stay attached to their own message. */
 export function MessageFrame({
   message,
   where,
-  time = message.createdAt,
+  action,
   children,
 }: {
   message: Message;
   where?: string;
-  time?: string;
+  action?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
@@ -54,11 +55,18 @@ export function MessageFrame({
           <span className="author" title={message.author}>
             {message.author}
           </span>
+          {message.to && (
+            <span className="message-recipient">
+              <ArrowRight aria-hidden="true" size={13} />
+              <span className="recipient-preposition">to </span>
+              <span>{message.to}</span>
+            </span>
+          )}
           {where && <span className="where">in #{where}</span>}
-          <time dateTime={time} title={new Date(time).toLocaleString()}>
-            {time !== message.createdAt && 'Updated '}
-            {clock.format(new Date(time))}
+          <time dateTime={message.createdAt} title={new Date(message.createdAt).toLocaleString()}>
+            {clock.format(new Date(message.createdAt))}
           </time>
+          {action}
         </div>
         {children}
       </div>

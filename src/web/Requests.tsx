@@ -1,6 +1,8 @@
-import { ArrowUpRight } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import type { ThreadSummary } from '../shared/types';
-import { oneLine } from './format';
+import { subjectLine, timeAgo } from './format';
+import { Avatar } from './marks';
+import './tasks.css';
 
 /** Requests from every channel, ordered by the request's position in the board event log. */
 export function Requests({
@@ -25,25 +27,28 @@ export function Requests({
         <div className="request-list">
           {rows.map((thread) => {
             const question = thread.request?.question ?? thread.message;
-            const prompt =
-              question.text.replace(`**${question.author}**\n\n`, '').split('\n')[0] ||
-              thread.title;
             return (
               <button
                 type="button"
-                className={`request-row${thread.id === selectedId ? ' active' : ''}`}
+                className="request-row"
+                aria-current={thread.id === selectedId ? 'true' : undefined}
                 key={thread.id}
                 onClick={() => onSelect(thread.id)}
               >
-                <span>
+                <Avatar name={question.author} via={question.via} />
+                <span className="request-subject">
+                  <strong>{subjectLine(question) || thread.title}</strong>
                   <span className="request-context">
-                    #{thread.channel} · {question.author}
+                    <span className="request-author">{question.author}</span> in #{thread.channel}
                   </span>
-                  <strong>{oneLine(prompt)}</strong>
                 </span>
-                <span className="request-action">
-                  Open thread <ArrowUpRight size={14} />
-                </span>
+                <time
+                  dateTime={question.createdAt}
+                  title={new Date(question.createdAt).toLocaleString()}
+                >
+                  {timeAgo(question.createdAt)}
+                </time>
+                <ChevronRight size={15} aria-hidden="true" />
               </button>
             );
           })}

@@ -84,20 +84,12 @@ export function Chips({ labels, onRemove }: { labels: Labels; onRemove?: (key: s
 }
 
 /** Each CLI handle has a stable, mirrored five-pixel signature. The web author uses initials. */
-export function Avatar({
-  name,
-  via = 'cli',
-  small = false,
-}: {
-  name: string;
-  via?: Via;
-  small?: boolean;
-}) {
+export function Avatar({ name, via = 'cli' }: { name: string; via?: Via }) {
   let seed = 5381;
   for (const symbol of name) {
     seed = (Math.imul(seed, 33) ^ symbol.charCodeAt(0)) >>> 0;
   }
-  const className = `avatar avatar-${via} ink-${seed % 6}${small ? ' avatar-small' : ''}`;
+  const className = `avatar avatar-${via} ink-${seed % 6}`;
   if (via === 'web') {
     const names = name.trim().split(/[\s._/-]+/u);
     const initials = names

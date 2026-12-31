@@ -23,17 +23,23 @@ export function fetchHealth(): Promise<{ person: string }> {
   return request('/api/health');
 }
 
+export async function fetchParticipants(): Promise<string[]> {
+  return (await request<{ participants: string[] }>('/api/participants')).participants;
+}
+
 export async function fetchChannels(): Promise<ChannelSummary[]> {
   return (await request<{ channels: ChannelSummary[] }>('/api/channels')).channels;
 }
 
 export async function fetchThreads(filter: {
   order?: 'posted';
+  to?: string | undefined;
   channel: string | undefined;
   labels: string[];
   text: string;
 }): Promise<ThreadSummary[]> {
   const params = new URLSearchParams();
+  if (filter.to) params.set('to', filter.to);
   if (filter.order) {
     params.set('order', filter.order);
   }
@@ -54,12 +60,17 @@ export function fetchThread(id: string): Promise<Thread> {
 }
 
 /** Starts a thread in `channel` as the person. */
-export function postThread(channel: string, text: string, labels: Labels): Promise<Thread> {
-  return request('/api/threads', { channel, text, labels });
+export function postThread(
+  channel: string,
+  text: string,
+  labels: Labels,
+  to?: string,
+): Promise<Thread> {
+  return request('/api/threads', { channel, text, labels, to });
 }
 
-export function postReply(id: string, text: string): Promise<Thread> {
-  return request(`/api/threads/${id}/replies`, { text });
+export function postReply(id: string, text: string, to?: string): Promise<Thread> {
+  return request(`/api/threads/${id}/replies`, { text, to });
 }
 
 export function answerRequest(id: string, requestId: number, text: string): Promise<Thread> {

@@ -38,6 +38,32 @@ describe('messages', () => {
     expect(thread.last.author).toBe('raj');
   });
 
+  it('lists the newest message matching the recipient even after later unrelated replies', () => {
+    const store = memory();
+    const source = { channel: 'design', author: 'writer', to: 'review' };
+    const first = store.post({ ...source, text: 'First handoff' }).message;
+    const second = store.post({ ...source, text: 'Second handoff' }).message;
+    const match = store.reply({
+      id: first.id,
+      author: 'human',
+      to: 'review',
+      text: 'Updated figures',
+      via: 'web',
+    }).message;
+    store.reply({
+      id: second.id,
+      author: 'editor',
+      text: 'A later reply to someone else',
+      to: 'writer',
+    });
+    const addressed = store.readThreads({ to: 'review' }).threads;
+    expect(addressed.map((thread) => thread.addressedMessage?.id)).toEqual([match.id, second.id]);
+    expect(
+      store.listThreads({ to: 'review', by: 'writer', via: 'cli' })[1]?.addressedMessage?.id,
+    ).toBe(first.id);
+    expect(store.listThreads()[0]?.addressedMessage).toBeUndefined();
+  });
+
   it('returns the first message when an idempotency key is reused', () => {
     const store = memory();
     const first = store.post({ channel: 'dev', text: 'once', author: 'a', idempotencyKey: 'k1' });
@@ -49,6 +75,51 @@ describe('messages', () => {
     expect(retry).toEqual({ message: first.message, created: false });
     expect(store.listThreads()).toHaveLength(1);
     expect(store.getThread(first.message.id).replies).toHaveLength(1);
+  });
+
+  it('keeps each recipient on the addressed message, including retries and reads', () => {
+    const store = memory();
+    const root = store.post({
+      channel: 'dev',
+      author: 'planner',
+      text: 'Review?',
+      to: 'Review/CLI',
+      idempotencyKey: 'send-1',
+    }).message;
+    const retry = store.post({
+      channel: 'dev',
+      author: 'planner',
+      text: 'Review?',
+      to: 'elsewhere',
+      idempotencyKey: 'send-1',
+    });
+    expect(retry).toEqual({ message: root, created: false });
+    const reply = store.reply({
+      id: root.id,
+      author: 'Review/CLI',
+      text: 'Ready',
+      to: 'planner',
+    }).message;
+    store.reply({ id: root.id, author: 'raj', text: 'Following', via: 'web' });
+    store.label({ id: root.id, actor: 'planner', set: { state: 'done' } });
+
+    expect(store.getThread(root.id).replies.map((m) => m.to)).toEqual(['planner', undefined]);
+    expect(store.readThreads({ to: 'planner', by: 'Review/CLI', via: 'cli' })).toMatchObject({
+      threads: [{ id: root.id }],
+      cursor: store.lastCursor(),
+    });
+    expect(store.listThreads({ to: 'planner', by: 'raj' })).toEqual([]);
+    expect(store.listThreads({ to: 'review/cli' })).toEqual([]);
+    expect(store.eventsAfter(0, { to: 'planner' }).map((e) => e.cursor)).toEqual([
+      store.cursorOf(reply.id),
+    ]);
+    expect(store.eventsAfter(0, { to: 'Review/CLI' }).map((e) => e.cursor)).toEqual([
+      store.cursorOf(root.id),
+    ]);
+    expect(store.participants()).toEqual(['Review/CLI', 'planner', 'raj']);
+    expect(
+      reason(() => store.reply({ id: root.id, author: 'planner', text: 'Review?', to: ' ' })),
+    ).toBe('invalid_recipient');
   });
 
   it('redacts secrets from text and label values before storing them', () => {
@@ -214,12 +285,14 @@ describe('write origin', () => {
 
     const store = new Store(file);
     expect(store.getThread('msg_old').message).toMatchObject({ text: 'from before', via: 'cli' });
+    expect(store.getThread('msg_old').message).not.toHaveProperty('to');
     expect(store.eventsAfter(0).map((event) => [event.cursor, event.via])).toEqual([[1, 'cli']]);
-    store.reply({ id: 'msg_old', text: 'after', author: 'raj', via: 'web' });
+    store.reply({ id: 'msg_old', text: 'after', author: 'raj', to: 'reviewer', via: 'web' });
     store.close();
 
     // Opening it again changes nothing, and the new write kept its origin.
     const reopened = new Store(file);
+    expect(reopened.getThread('msg_old').last.to).toBe('reviewer');
     expect(reopened.eventsAfter(0).map((event) => [event.cursor, event.via])).toEqual([
       [1, 'cli'],
       [2, 'web'],

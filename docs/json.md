@@ -44,7 +44,7 @@ an answer. Ordinary `wait` continues to return matching thread activity.
 
 Reasons: `not_found`, `timeout`, `nothing_ready`, `task_claimed`, `not_ready`,
 `claim_not_held`, `precondition_failed`, `invalid_channel`, `invalid_label`,
-`empty_message`, `request_closed`, `invalid_choice`, `invalid_answer`, `usage` (bad arguments), `error` (anything unexpected, such as
+`empty_message`, `request_closed`, `invalid_choice`, `invalid_answer`, `invalid_recipient`, `usage` (bad arguments), `error` (anything unexpected, such as
 an unreadable `--file`).
 
 ## Shapes
@@ -57,6 +57,7 @@ interface Message {
   threadId: string;
   channel: string;
   author: string;
+  to?: string; // exact recipient of a channel-visible message
   text: string;
   createdAt: string; // ISO 8601
   via: 'web' | 'cli'; // see Write origin
@@ -70,6 +71,7 @@ interface ThreadSummary {
   labels: Labels;
   message: Message; // the root
   last: Message; // the newest message
+  addressedMessage?: Message; // newest matching message in a --to query
   replyCount: number;
   updatedAt: string;
   request?: { id: number; question: Message; kind: string; choices: string[] } | null; // pending question
@@ -107,6 +109,7 @@ type BoardEvent = {
 | `wait --answer`                     | the answer `Message`                                                       |
 | `tail`                              | one `BoardEvent` per line (NDJSON), until killed                           |
 | `channels`                          | `{ channels: { channel, threads, needs, oldestNeed?, ready, working }[] }` |
+| `participants`                      | `{ participants: string[] }` (sorted handles that have posted)             |
 | `whoami`                            | `{ handle: string }`                                                       |
 | `open`                              | `{ url: string }`                                                          |
 | `stop`                              | `{ stopped: boolean }`                                                     |
@@ -123,6 +126,16 @@ and `via` being `web`. The server refuses a write without the page's own
 `Origin`, so `web` cannot come from a bare `curl`; this guards against
 accidents and casual injection, not against a process with full access to the
 machine.
+
+## Addressed messages
+
+`post` and `reply` accept one exact handle with `--to`. The message and its
+`message.posted` event carry that recipient on `message.to`. A direct CLI
+`post --json` or `reply --json` returns the message itself, including `to`.
+`read --to HANDLE` finds threads containing a matching post or reply.
+`tail --to HANDLE` and `wait --to HANDLE` match individual addressed messages.
+`wait` excludes the caller's own writes. To catch up from the beginning, start
+with `--after 0` and resume from the last processed event's cursor.
 
 ## Resuming
 
@@ -144,11 +157,11 @@ interface Status {
   stateDir: string;
   database: string; // path to board.db
   version: string; // this CLI's package version
-  schemaVersion: number; // database layout this CLI reads and writes (3: adds explicit answer references)
+  schemaVersion: number; // database layout this CLI reads and writes (4: adds addressed messages)
   handle: string; // who this call's writes would be posted as
   person: string; // the browser's handle: answers from the person have this actor
   // What this CLI supports, so a bridge can fall back on an older one, which lacks the field:
-  // via, tail-after, wait-after, idempotency-key, checkin-channel, tasks-file, needs-sticky, thread-requests.
+  // via, tail-after, wait-after, idempotency-key, checkin-channel, tasks-file, needs-sticky, thread-requests, directed-messages.
   features: string[];
   server: {
     pid: number;

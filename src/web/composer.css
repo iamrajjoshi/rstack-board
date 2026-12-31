@@ -1,50 +1,34 @@
 .composer {
-  flex: none;
-  margin: 0;
-  padding: 12px var(--gutter, 24px) max(18px, env(safe-area-inset-bottom));
   width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
+  flex: none;
+  padding: 8px var(--gutter, 22px) max(16px, env(safe-area-inset-bottom));
 }
-
 .main > .composer {
-  max-width: var(--conversation-width, 860px);
+  max-width: var(--conversation-width);
   align-self: center;
 }
-
-.composer .compose-field {
-  display: flex;
-  align-items: end;
-  gap: 5px;
-  padding: 7px 8px 7px 14px;
+.compose-field {
+  position: relative;
+  display: grid;
   border: 1px solid var(--border-strong);
-  border-radius: 13px;
   background: var(--surface);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 4%, transparent);
+  border-radius: 9px;
 }
-
 .compose-field:focus-within {
-  outline: 2px solid color-mix(in srgb, var(--accent) 32%, transparent);
-  outline-offset: 1px;
+  border-color: var(--accent);
 }
-
 .compose-field textarea {
-  flex: 1;
-  min-width: 0;
+  width: 100%;
   field-sizing: content;
-  min-height: 32px;
-  max-height: 11.5rem;
-  padding: 5px 0;
-  resize: none;
+  min-width: 0;
+  min-height: 42px;
+  max-height: 10rem;
+  padding: 12px 14px 4px;
   border: 0;
-  border-radius: 0;
   background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 14px;
-  line-height: 22px;
+  resize: none;
+  font: 14px/1.5 var(--font-sans);
 }
-
 .compose-field textarea:focus-visible {
   outline: 0;
 }
@@ -52,77 +36,138 @@
   color: var(--text-muted);
   opacity: 1;
 }
-
-.compose-field button {
-  flex: none;
+.compose-tools {
+  margin: 0;
+  padding: 2px 8px 7px;
+  border: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.audience {
+  position: relative;
+  max-width: 64%;
+  min-width: 0;
+}
+.audience-trigger,
+.compose-mode,
+.send {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: none;
-  border-radius: 7px;
-  height: 32px;
+  gap: 6px;
+  border-radius: 5px;
+  min-height: 28px;
 }
-
+.audience-trigger,
 .compose-mode {
-  gap: 5px;
-  padding: 0 7px;
-  background: transparent;
+  padding-inline: 6px;
   color: var(--text-muted);
-  font-size: 12px;
+  font: 500 12px/1.4 var(--font-sans);
 }
-
+.audience-trigger {
+  max-width: 100%;
+}
+.audience-trigger span,
+.audience-options span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.audience-trigger[aria-expanded='true'],
 .compose-mode[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+  background: var(--hover);
   color: var(--accent);
 }
-
-.compose-field .send {
-  width: 32px;
-  padding: 0;
-  background: var(--text);
-  color: var(--surface);
+.audience-picker {
+  position: absolute;
+  z-index: 3;
+  inset-inline-start: 0;
+  bottom: calc(100% + 6px);
+  width: min(260px, calc(100vw - 66px));
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px #12152419;
+  padding: 12px;
 }
-
-.compose-field .send:disabled {
-  cursor: default;
+.audience-picker label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.audience-picker input {
+  width: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  color: var(--text);
+  background: var(--canvas);
+  padding: 6px 8px;
+  font-size: 13px;
+}
+.audience-options {
+  max-height: min(168px, 30dvh);
+  overflow-y: auto;
+  padding: 4px 0;
+}
+.audience-options button {
+  width: 100%;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  gap: 8px;
+  padding: 3px 5px;
+  font-size: 13px;
+}
+.audience-options button svg {
+  color: var(--text-muted);
+}
+.audience-options button svg:last-child {
+  margin-left: auto;
+}
+.audience-options button:focus-visible {
+  outline-offset: -2px;
+}
+.audience-picker p {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.compose-tools .send {
+  margin-left: auto;
+  width: 28px;
+  background: var(--action);
+  color: var(--action-text);
+}
+.compose-tools .send:disabled {
   background: var(--hover);
   color: var(--text-muted);
 }
-
 @media (hover: hover) {
-  .compose-mode:not(:disabled):hover {
+  .audience-trigger:hover,
+  .compose-mode:hover,
+  .audience-options button:hover {
     background: var(--hover);
-  }
-  .compose-field .send:not(:disabled):hover {
-    background: var(--accent);
+    color: var(--text);
   }
 }
-
-@media (prefers-reduced-motion: no-preference) {
-  .compose-field button:not(:disabled):active {
-    transform: scale(0.95);
-  }
-  .compose-field button {
-    transition: transform 100ms ease-out;
-  }
-}
-
 .compose-hint,
 .composer-error {
-  margin: 6px 1px 0;
+  margin: 5px 0 0;
   color: var(--text-muted);
   font-size: 12px;
-  line-height: 1.4;
 }
-
 .composer-error {
-  color: var(--red, var(--text));
-  margin: 0 1px 6px;
+  color: var(--red);
+  margin: 0 0 5px;
 }
-
-@media (max-width: 600px) {
+@media (max-width: 720px) {
   .composer {
-    padding: 9px var(--gutter, 14px) max(12px, env(safe-area-inset-bottom));
+    padding: 6px var(--gutter) max(10px, env(safe-area-inset-bottom));
   }
   .compose-field textarea {
     font-size: 16px;

@@ -29,6 +29,7 @@ const FEATURES = [
   'tasks-file',
   'needs-sticky',
   'thread-requests',
+  'directed-messages',
 ];
 
 const program = new Command()
@@ -81,7 +82,7 @@ function readText(text: string | undefined, file: string | undefined): string {
 }
 
 function formatMessage(message: Message): string {
-  return `${message.author}  ${message.createdAt}  ${message.id}\n${message.text}\n`;
+  return `${message.author}${message.to ? ` → ${message.to}` : ''}  ${message.createdAt}  ${message.id}\n${message.text}\n`;
 }
 
 function formatLabels(labels: Record<string, string>): string {
@@ -108,7 +109,8 @@ function formatThread(thread: Thread): string {
 function formatEvent(event: BoardEvent): string {
   const head = `${event.at}  ${event.channel}  ${event.threadId}  ${event.actor}`;
   if (event.type === 'message.posted') {
-    return `${head}  posted ${event.message.id}\n${event.message.text}\n`;
+    const recipient = event.message.to ? ` → ${event.message.to}` : '';
+    return `${head}${recipient}  posted ${event.message.id}\n${event.message.text}\n`;
   }
   const changes = [formatLabels(event.set), ...event.unset.map((key) => `-${key}`)];
   return `${head}  labels ${changes.filter(Boolean).join(' ')}\n`;
@@ -118,6 +120,7 @@ interface FilterOptions {
   label: string[];
   text?: string;
   by?: string;
+  to?: string;
   via?: Via;
 }
 
@@ -126,6 +129,7 @@ function addFilters(command: Command): Command {
     .option('--label <filter>', 'label filter: key, key=value or key=a|b', collect, [])
     .option('--text <words>', 'only messages containing this text')
     .option('--by <handle>', 'only this author')
+    .option('--to <handle>', 'only messages explicitly addressed to this handle')
     .addOption(
       new Option('--via <origin>', "only writes made on the board's page (web) or the CLI").choices(
         ['web', 'cli'],
@@ -156,6 +160,7 @@ function eventFilter(
     labels: options.label,
     text: options.text,
     by: options.by,
+    to: options.to,
     via: options.via,
   };
 }
@@ -226,6 +231,14 @@ program
   .action(() => print({ handle: me() }, me()));
 
 program
+  .command('participants')
+  .description('list the handles that have posted to the board')
+  .action(() => {
+    const participants = openStore().participants();
+    print({ participants }, participants.join('\n'));
+  });
+
+program
   .command('channels')
   .description('list channels with thread counts')
   .action(() => {
@@ -253,20 +266,22 @@ addFilters(
     print(thread, formatThread(thread));
     return;
   }
-  const threads = store.listThreads({
+  const result = store.readThreads({
     channel: target,
     labels: options.label,
     text: options.text,
     by: options.by,
+    to: options.to,
     via: options.via,
     limit: options.n,
   });
-  print({ threads, cursor: store.lastCursor() }, threads.map(formatSummary).join('\n'));
+  print(result, result.threads.map(formatSummary).join('\n'));
 });
 
 program
   .command('post <channel> [text]')
   .description('start a thread')
+  .option('--to <handle>', 'address a participant in this channel')
   .option(
     '--choice <text>',
     'suggest an answer to a request (repeatable; defaults needs to decision)',
@@ -280,7 +295,13 @@ program
     (
       channel: string,
       text: string | undefined,
-      options: { file?: string; label: string[]; choice: string[]; idempotencyKey?: string },
+      options: {
+        file?: string;
+        label: string[];
+        choice: string[];
+        idempotencyKey?: string;
+        to?: string;
+      },
     ) => {
       const store = openStore();
       const labels = myLabels(parseLabels(options.label));
@@ -288,6 +309,7 @@ program
         channel,
         text: readText(text, options.file),
         author: me(),
+        to: options.to,
         labels,
         choices: options.choice,
         idempotencyKey: options.idempotencyKey,
@@ -304,14 +326,20 @@ program
 program
   .command('reply <id> [text]')
   .description('reply to a thread')
+  .option('--to <handle>', 'address a participant in this thread')
   .option('--file <path>', 'read the text from a file, or - for stdin')
   .option('--idempotency-key <key>', 'a retry with the same key does not post again')
   .action(
-    (id: string, text: string | undefined, options: { file?: string; idempotencyKey?: string }) => {
+    (
+      id: string,
+      text: string | undefined,
+      options: { file?: string; idempotencyKey?: string; to?: string },
+    ) => {
       const { message } = openStore().reply({
         id,
         text: readText(text, options.file),
         author: me(),
+        to: options.to,
         idempotencyKey: options.idempotencyKey,
       });
       print(message, message.id);
@@ -370,6 +398,10 @@ addFilters(
     )
     .option('--answer <request-id>', 'wait for the explicit answer to this request')
     .option('--timeout <duration>', 'how long to wait: 30s, 10m, 1h', '30m')
+    .addHelpText(
+      'after',
+      '\nTo receive messages as reviewer, run:\n  rstack-board --as reviewer --json wait --to reviewer --after 0\nResume by passing the returned event.cursor to --after.',
+    )
     .option('--after <cursor>', 'resume after this message id or event cursor'),
 ).action(
   async (
@@ -387,6 +419,7 @@ addFilters(
         options.after ||
         options.via ||
         options.by ||
+        options.to !== undefined ||
         options.text ||
         options.label.length
       ) {
@@ -410,19 +443,22 @@ addFilters(
     const filter = eventFilter(store, target, options);
     // A thread is watched from the named message, so an answer that already arrived returns at
     // once; a channel is watched from now.
+    const replayThrough = store.lastCursor();
     let cursor = options.after
       ? resumeCursor(store, options.after)
       : isMessageId(target)
         ? store.cursorOf(target)
-        : store.lastCursor();
+        : replayThrough;
+    const handle = me();
     for (;;) {
-      const events = store.eventsAfter(cursor);
-      const event = store.eventsAfter(cursor, filter).find((e) => e.actor !== me());
+      const batch = store.scanEvents(cursor, filter);
+      const event = batch.events.find((e) => e.actor !== handle);
       if (event) {
         print(event, `${formatEvent(event)}resume: --after ${event.cursor}`);
         return;
       }
-      cursor = events.at(-1)?.cursor ?? cursor;
+      cursor = batch.cursor;
+      if (cursor < replayThrough) continue;
       if (Date.now() >= deadline) {
         throw new BoardError('timeout', `Nothing matched within ${options.timeout}.`);
       }

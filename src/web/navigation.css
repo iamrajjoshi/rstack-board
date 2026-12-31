@@ -20,9 +20,11 @@
 }
 
 .rail-mast {
-  min-height: 77px;
-  gap: 10px;
-  padding: 0 22px;
+  flex: none;
+  height: 64px;
+  gap: 8px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--rail-line);
 }
 
 .stack-mark {
@@ -53,28 +55,29 @@
 }
 
 .rail-wordmark {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 650;
   line-height: 1;
   letter-spacing: -0.065em;
 }
 
 .rail-product {
-  border-left: 1px solid var(--rail-line);
-  padding-left: 10px;
   color: var(--rail-muted);
-  font-size: 13px;
+  font-size: 16px;
+  letter-spacing: -0.025em;
 }
 
 .rail-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 11px 11px 20px;
+  padding: 0 10px 20px;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 .rail-section-heading {
   justify-content: space-between;
-  padding: 0 4px 7px 11px;
+  flex: none;
+  padding: 11px 12px 4px 18px;
 }
 .rail-section-heading h2 {
   margin: 0;
@@ -94,13 +97,13 @@
 .rail-item {
   width: 100%;
   color: var(--rail-muted);
-  gap: 9px;
+  gap: 10px;
   min-height: 34px;
   min-width: 0;
   padding: 5px 10px;
   text-align: left;
   font-size: 13px;
-  font-weight: 450;
+  font-weight: 480;
   border-radius: 5px;
 }
 .rail-item svg {
@@ -132,33 +135,26 @@
     background: var(--rail-selected);
   }
 }
-.rail-group + .rail-group {
-  margin-top: 6px;
+.rail-group:not(:first-child) {
+  margin-top: 7px;
 }
 .rail-group-head {
-  gap: 3px;
+  gap: 0;
 }
 .rail-group-name {
+  min-height: 29px;
+  padding-left: 2px;
   color: var(--rail-text);
   font-weight: 550;
 }
 .rail-fold {
-  width: 24px;
+  width: 27px;
+  height: 29px;
 }
 .rail-tree {
-  position: relative;
-  margin-left: 16px;
-  padding: 0 0 1px 9px;
-}
-.rail-tree::before {
-  content: '';
-  position: absolute;
-  inset: 3px auto 10px 0;
-  width: 1px;
-  background: var(--rail-line);
-}
-.rail-flat:not(:first-child) {
-  margin-top: 6px;
+  margin-left: 13px;
+  border-inline-start: 1px solid var(--rail-line);
+  padding-left: 5px;
 }
 .rail-handle {
   display: inline-flex;
@@ -191,13 +187,15 @@
   background: color-mix(in srgb, var(--rail-text) 12%, transparent);
 }
 .rail-views {
-  margin: 23px 0 0;
-  padding-top: 13px;
-  border-top: 1px solid var(--rail-line);
+  flex: none;
+  margin-inline: 10px;
+  padding-block: 14px;
+  border-bottom: 1px solid var(--rail-line);
 }
 .rail-footer {
   gap: 10px;
-  padding: 13px 13px 15px 20px;
+  flex: none;
+  padding: 12px 12px 12px 18px;
   border-top: 1px solid var(--rail-line);
 }
 .rail-person {
@@ -296,7 +294,10 @@
   padding: 7px 12px;
   font-weight: 550;
 }
-@media (max-width: 600px) {
+@media (max-width: 720px) {
+  .rail-mast {
+    display: none;
+  }
   .rail-item {
     min-height: 41px;
   }

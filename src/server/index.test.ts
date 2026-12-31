@@ -97,6 +97,33 @@ describe('reads', () => {
 });
 
 describe('writes from the browser', () => {
+  it('routes a browser post and reply to exact handles in the same public thread', async () => {
+    const { store, get, post } = setup();
+    const root = await readJson<Thread>(
+      await post('/api/threads', {
+        channel: 'build',
+        text: 'Review the release',
+        to: 'reviewer',
+      }),
+    );
+    expect(root.message).toMatchObject({ author: 'raj', via: 'web', to: 'reviewer' });
+    store.reply({ id: root.id, author: 'reviewer', text: 'Looks good', to: 'raj' });
+    const next = await readJson<Thread>(
+      await post(`/api/threads/${root.id}/replies`, {
+        text: 'Please ship it',
+        to: 'release',
+      }),
+    );
+    expect(next.replies.at(-1)).toMatchObject({ author: 'raj', to: 'release' });
+    expect((await (await get('/api/participants')).json()).participants).toEqual([
+      'raj',
+      'reviewer',
+    ]);
+    expect((await (await get('/api/threads?to=release')).json()).threads).toHaveLength(1);
+    expect((await (await get('/api/threads?to=other')).json()).threads).toHaveLength(0);
+    expect(next.request).toBeNull();
+  });
+
   it('posts replies and label changes as the person', async () => {
     const { store, post } = setup();
     const { message } = store.post({
