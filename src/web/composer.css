@@ -1,7 +1,8 @@
 .composer {
   width: 100%;
   flex: none;
-  padding: 8px var(--gutter, 22px) max(16px, env(safe-area-inset-bottom));
+  container-type: inline-size;
+  padding: 0 var(--gutter, 22px) max(14px, env(safe-area-inset-bottom));
 }
 .main > .composer {
   max-width: var(--conversation-width);
@@ -10,24 +11,28 @@
 .compose-field {
   position: relative;
   display: grid;
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  border-radius: 9px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+  padding-top: 9px;
+  border-top: 1px solid var(--border-strong);
 }
 .compose-field:focus-within {
-  border-color: var(--accent);
+  border-top-color: var(--accent);
 }
 .compose-field textarea {
   width: 100%;
   field-sizing: content;
   min-width: 0;
-  min-height: 42px;
-  max-height: 10rem;
-  padding: 12px 14px 4px;
+  min-height: 38px;
+  max-height: min(10rem, 30dvh);
+  padding: 8px 0;
   border: 0;
+  border-radius: 0;
   background: transparent;
   resize: none;
-  font: 14px/1.5 var(--font-sans);
+  font: 15px/1.45 var(--font-sans);
+  color: var(--text);
 }
 .compose-field textarea:focus-visible {
   outline: 0;
@@ -38,17 +43,18 @@
 }
 .compose-tools {
   margin: 0;
-  padding: 2px 8px 7px;
+  padding: 0;
   border: 0;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  min-height: 38px;
   min-width: 0;
 }
 .audience {
   position: relative;
-  max-width: 64%;
   min-width: 0;
+  max-width: min(165px, 24cqi);
 }
 .audience-trigger,
 .compose-mode,
@@ -56,13 +62,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   border-radius: 5px;
-  min-height: 28px;
+  min-height: 30px;
 }
 .audience-trigger,
 .compose-mode {
-  padding-inline: 6px;
+  padding-inline: 5px;
   color: var(--text-muted);
   font: 500 12px/1.4 var(--font-sans);
 }
@@ -83,9 +89,9 @@
 .audience-picker {
   position: absolute;
   z-index: 3;
-  inset-inline-start: 0;
+  inset-inline-end: 0;
   bottom: calc(100% + 6px);
-  width: min(260px, calc(100vw - 66px));
+  width: min(260px, 100cqi);
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: 8px;
@@ -138,13 +144,13 @@
   font-size: 11px;
 }
 .compose-tools .send {
-  margin-left: auto;
-  width: 28px;
+  margin-inline-start: 6px;
+  width: 32px;
   background: var(--action);
   color: var(--action-text);
 }
 .compose-tools .send:disabled {
-  background: var(--hover);
+  background: transparent;
   color: var(--text-muted);
 }
 @media (hover: hover) {
@@ -165,9 +171,31 @@
   color: var(--red);
   margin: 0 0 5px;
 }
+@container (max-width: 520px) {
+  .compose-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding-top: 4px;
+  }
+  .compose-field textarea {
+    padding: 8px 0 4px;
+  }
+  .compose-tools {
+    min-height: 32px;
+  }
+  .audience {
+    max-width: 60%;
+  }
+  .audience-picker {
+    inset-inline: 0 auto;
+  }
+  .compose-tools .send {
+    margin-inline-start: auto;
+  }
+}
 @media (max-width: 720px) {
   .composer {
-    padding: 6px var(--gutter) max(10px, env(safe-area-inset-bottom));
+    padding-bottom: max(9px, env(safe-area-inset-bottom));
   }
   .compose-field textarea {
     font-size: 16px;

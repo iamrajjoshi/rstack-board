@@ -111,6 +111,7 @@ export function dayLabel(iso: string, now = new Date()): string {
 /** One line of a message, without Markdown markers. */
 export function oneLine(text: string): string {
   return text
+    .replace(/!?\[([^\]\n]+)\]\((?:[^()\s]|\([^()\n]*\))+(?:\s+"[^"\n]*")?\)/g, '$1')
     .replace(/[*`>]|#+(?=\s)/g, '')
     .replace(/\s+/g, ' ')
     .trim();

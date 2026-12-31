@@ -82,6 +82,12 @@ it('flattens a message to one line and keeps issue numbers', () => {
   expect(oneLine('## Plan\n\nA `note` on **#2**,\nthen go')).toBe('Plan A note on #2, then go');
 });
 
+it('uses the link label in thread subjects and excerpts', () => {
+  expect(oneLine('Review [**refunds**](https://example.com/docs/refund_(partial))')).toBe(
+    'Review refunds',
+  );
+});
+
 it('offers a tab per state present, open states first, and counts closed states out of open', () => {
   const threads = ['done', 'ready', 'triage', 'blocked', 'ready'].map(thread);
   expect(taskTabs(threads)).toEqual(['open', 'ready', 'blocked', 'triage', 'done', 'all']);

@@ -3,7 +3,6 @@ import {
   ListTodo,
   ChevronDown,
   ChevronRight,
-  Hash,
   Inbox,
   Monitor,
   Moon,
@@ -177,7 +176,6 @@ export function Sidebar({
         }
         onClick={() => onNavigate({ kind: 'channel', channel: channel.channel })}
       >
-        <Hash size={15} aria-hidden="true" />
         <HandleName name={name} />
         {channel.needs > 0 && (
           <span className="rail-count" aria-label={`${channel.needs} unanswered`}>
@@ -215,8 +213,9 @@ export function Sidebar({
           <i />
           <i />
         </span>
-        <span className="rail-wordmark">rstack</span>
-        <span className="rail-product">Board</span>
+        <span className="rail-wordmark">
+          rstack <span>Board</span>
+        </span>
       </div>
       <div className="rail-views">
         {viewItem(
@@ -254,6 +253,23 @@ export function Sidebar({
               <div className="rail-group-head">
                 <button
                   type="button"
+                  className="rail-item rail-group-name"
+                  title={group}
+                  aria-description={summary || undefined}
+                  aria-current={
+                    view.kind === 'channel' && view.channel === path ? 'page' : undefined
+                  }
+                  onClick={() => onNavigate({ kind: 'channel', channel: path })}
+                >
+                  <HandleName name={group} />
+                  {folded && pending > 0 && (
+                    <span className="rail-count" aria-label={`${pending} unanswered`}>
+                      {pending}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
                   className="rail-fold"
                   aria-label={`${folded ? 'Expand' : 'Collapse'} ${group}`}
                   aria-expanded={!folded}
@@ -270,23 +286,6 @@ export function Sidebar({
                 >
                   {folded ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                 </button>
-                <button
-                  type="button"
-                  className="rail-item rail-group-name"
-                  title={group}
-                  aria-description={summary || undefined}
-                  aria-current={
-                    view.kind === 'channel' && view.channel === path ? 'page' : undefined
-                  }
-                  onClick={() => onNavigate({ kind: 'channel', channel: path })}
-                >
-                  <HandleName name={group} />
-                  {folded && pending > 0 && (
-                    <span className="rail-count" aria-label={`${pending} unanswered`}>
-                      {pending}
-                    </span>
-                  )}
-                </button>
               </div>
               <div id={`channels-${group}`} className="rail-tree" hidden={folded}>
                 {members.map((channel) => channelItem(channel, path))}
@@ -299,9 +298,8 @@ export function Sidebar({
         <span className="rail-person" aria-hidden="true">
           {person.slice(0, 1).toLocaleUpperCase()}
         </span>
-        <div className="rail-account">
+        <div className="rail-account" title={window.location.host}>
           <strong>{person}</strong>
-          <span>{window.location.host}</span>
         </div>
         <button
           type="button"

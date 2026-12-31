@@ -1,4 +1,4 @@
-import { ArrowUp, AtSign, Check, ChevronDown, ListTodo, UsersRound } from 'lucide-react';
+import { AtSign, Check, ChevronDown, ListTodo, SendHorizontal, UsersRound } from 'lucide-react';
 import { type Ref, useId, useImperativeHandle, useRef, useState } from 'react';
 import './composer.css';
 
@@ -231,7 +231,7 @@ export function Composer({
             title={asTask ? 'Post task (Enter)' : `${sendLabel} (Enter)`}
             disabled={!draft.trim() || sending}
           >
-            <ArrowUp size={16} strokeWidth={2.4} />
+            <SendHorizontal aria-hidden="true" size={16} strokeWidth={1.8} />
           </button>
         </fieldset>
       </div>

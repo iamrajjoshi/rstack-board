@@ -1,4 +1,4 @@
-import { ChevronDown, ListChecks } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { useState } from 'react';
 import { OWNER_LABEL, STATE_LABEL, type ThreadSummary } from '../shared/types';
 import { matchesTaskTab, subjectLine, taskTabs, timeAgo } from './format';
@@ -79,11 +79,11 @@ export function Tasks({
                 <strong>{subjectLine(thread.message) || thread.title}</strong>
                 <span className="task-context">
                   <span>#{thread.channel}</span>
-
                   {thread.labels.pr && <span>PR #{thread.labels.pr}</span>}
                 </span>
               </span>
               <span className="task-owner" title={thread.labels[OWNER_LABEL] ?? 'Unassigned'}>
+                <span className="row-prefix">Owner </span>
                 {thread.labels[OWNER_LABEL] || <span aria-label="Unassigned">—</span>}
               </span>
               <span className="task-status">
@@ -97,7 +97,6 @@ export function Tasks({
         </div>
       ) : (
         <div className="tasks-empty">
-          <ListChecks size={24} strokeWidth={1.4} aria-hidden="true" />
           <p>
             {state
               ? 'No tasks in this state.'

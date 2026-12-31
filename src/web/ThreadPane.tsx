@@ -6,8 +6,7 @@ import {
   Copy,
   MessageCircleQuestion,
   Reply,
-  SlidersHorizontal,
-  X,
+  Ellipsis,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { type Labels, NEEDS_LABEL, type Thread, type ThreadRequest } from '../shared/types';
@@ -23,6 +22,24 @@ const DEFAULT_CHOICES = new Map<string, string[]>([
   ['confirmation', ['Confirmed']],
   ['action', ['Completed']],
 ]);
+
+/** Lift a standalone, plain-text opening line into the subject without flattening Markdown. */
+function openingBody(text: string, subject: string): string {
+  const [line = '', ...rest] = text.split('\n');
+  const heading = /^#{1,6} +(.+?)\s*$/.exec(line);
+  const bold = /^\*\*(.+)\*\*\s*$/.exec(line);
+  const candidate = heading?.[1] ?? bold?.[1] ?? line.trimEnd();
+  const isStandalone = heading || !rest.length || !rest[0]?.trim();
+  if (
+    isStandalone &&
+    candidate === subject &&
+    !/^(?:\s|[-+>]\s|[0-9]+[.)]\s)/.test(candidate) &&
+    !/[<>[\]*_`~&]|https?:\/\//.test(candidate)
+  ) {
+    return rest.join('\n').replace(/^(?:[^\S\n]*\n)+/, '');
+  }
+  return text;
+}
 
 function RequestAnswer({
   request,
@@ -193,6 +210,10 @@ export function ThreadPane({
 
   const origin = rstackCodeThread(thread.labels);
   const subject = subjectLine(thread.message) || thread.title;
+  const promotedSubject = subject.length <= 180;
+  const opening = promotedSubject
+    ? openingBody(messageBody(thread.message), subject)
+    : messageBody(thread.message);
   const held = thread.labels.hold !== undefined;
   const request = thread.request;
   const answerForm = request && (
@@ -227,25 +248,9 @@ export function ThreadPane({
           aria-label={`Back to ${backLabel}`}
           title={`Back to ${backLabel} (Esc)`}
         >
-          <ArrowLeft size={17} className="thread-arrow" />
-          <X size={17} className="thread-close" />
+          <ArrowLeft size={16} aria-hidden="true" />
+          <span>{backLabel}</span>
         </button>
-        <div className="thread-heading">
-          <div className="thread-heading-line">
-            <h2 ref={heading} tabIndex={-1}>
-              Thread
-            </h2>
-            <span
-              className={`thread-context${backLabel === '#' + thread.channel ? ' current-channel' : ''}`}
-              title={thread.channel}
-            >
-              #{thread.channel}
-            </span>
-          </div>
-          <span className="thread-subject" title={subject}>
-            {subject}
-          </span>
-        </div>
         <div className="thread-utilities">
           {request && questionOffscreen && (
             <button
@@ -289,7 +294,7 @@ export function ThreadPane({
             aria-controls={toolsId}
             onClick={() => setShowTools(!showTools)}
           >
-            <SlidersHorizontal size={16} />
+            <Ellipsis size={20} />
           </button>
         </div>
       </header>
@@ -351,12 +356,20 @@ export function ThreadPane({
               </div>
             )}
             <article
-              className="message thread-message"
+              className={`message thread-message${index === 0 ? ' thread-opening' : ''}`}
               ref={request?.question.id === message.id ? question : undefined}
               tabIndex={-1}
             >
+              {index === 0 && (
+                <h2 ref={heading} className="thread-subject" tabIndex={-1}>
+                  {promotedSubject ? subject : subject.slice(0, 177).trimEnd() + '…'}
+                </h2>
+              )}
               <MessageFrame
                 message={message}
+                {...(index === 0 && backLabel !== '#' + thread.channel
+                  ? { where: thread.channel }
+                  : {})}
                 action={
                   message.author !== person && (
                     <button
@@ -371,7 +384,11 @@ export function ThreadPane({
                   )
                 }
               >
-                <MessageText text={messageBody(message)} />
+                {index === 0 ? (
+                  opening && <MessageText text={opening} />
+                ) : (
+                  <MessageText text={messageBody(message)} />
+                )}
                 {message.answersRequest !== undefined && (
                   <span className="thread-answer-mark">
                     <CheckCheck size={13} /> Answer submitted

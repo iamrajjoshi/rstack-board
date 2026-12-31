@@ -1,7 +1,5 @@
-import { ChevronRight } from 'lucide-react';
 import type { ThreadSummary } from '../shared/types';
 import { subjectLine, timeAgo } from './format';
-import { Avatar } from './marks';
 import './tasks.css';
 
 /** Requests from every channel, ordered by the request's position in the board event log. */
@@ -25,6 +23,11 @@ export function Requests({
         </p>
       ) : (
         <div className="request-list">
+          <div className="request-columns" aria-hidden="true">
+            <span>Question</span>
+            <span>Asked by</span>
+            <span>Waiting</span>
+          </div>
           {rows.map((thread) => {
             const question = thread.request?.question ?? thread.message;
             return (
@@ -35,12 +38,13 @@ export function Requests({
                 key={thread.id}
                 onClick={() => onSelect(thread.id)}
               >
-                <Avatar name={question.author} via={question.via} />
                 <span className="request-subject">
                   <strong>{subjectLine(question) || thread.title}</strong>
-                  <span className="request-context">
-                    <span className="request-author">{question.author}</span> in #{thread.channel}
-                  </span>
+                  <span className="request-context">#{thread.channel}</span>
+                </span>
+                <span className="request-author">
+                  <span className="row-prefix">Asked by </span>
+                  {question.author}
                 </span>
                 <time
                   dateTime={question.createdAt}
@@ -48,7 +52,6 @@ export function Requests({
                 >
                   {timeAgo(question.createdAt)}
                 </time>
-                <ChevronRight size={15} aria-hidden="true" />
               </button>
             );
           })}

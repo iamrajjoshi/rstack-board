@@ -58,8 +58,8 @@ pre {
 }
 .shell {
   display: grid;
-  grid-template-columns: 222px minmax(0, 1fr);
-  grid-template-rows: 64px minmax(0, 1fr);
+  grid-template-columns: 216px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
 }
@@ -71,6 +71,8 @@ pre {
 }
 .workspace-bar {
   grid-area: 1 / 2;
+  min-height: 108px;
+  padding-block: 22px 18px;
   display: flex;
   align-items: center;
   min-width: 0;
@@ -89,16 +91,28 @@ pre {
   display: flex;
   align-items: center;
 }
-.view-title,
-.view-title h1 {
+.view-title {
   min-width: 0;
-  gap: 8px;
+  display: grid;
+  align-content: center;
+  gap: 4px;
+}
+.channel-path {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.channel-path:empty {
+  display: none;
 }
 .view-title h1 {
-  font-size: 18px;
-  line-height: 1.2;
-  letter-spacing: -0.035em;
-  font-weight: 640;
+  min-width: 0;
+  font: 640 clamp(32px, 3.25vw, 48px)/1.04 var(--font-display);
+  font-stretch: 95%;
+  letter-spacing: -0.052em;
 }
 .view-title h1:focus {
   outline: none;
@@ -109,28 +123,24 @@ pre {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.view-title h1 svg,
-.parent-channel,
-.path-divider {
-  color: var(--text-muted);
-}
 .parent-channel {
-  font-size: 14px;
-  max-width: 12ch;
-  flex-shrink: 2;
+  max-width: 20ch;
+}
+.channel-path .parent-channel + span {
+  border-inline-start: 1px solid var(--border-strong);
+  padding-inline-start: 8px;
 }
 .parent-channel:hover {
+  color: var(--text);
   text-decoration: underline;
-}
-.path-divider {
-  opacity: 0.55;
 }
 .bar-actions {
   margin-left: auto;
   gap: 12px;
   min-width: 0;
 }
-.channel-switch {
+.channel-switch,
+.nav-caption {
   display: none;
 }
 .find,
@@ -179,6 +189,44 @@ pre {
 }
 .channel-jump:hover {
   text-decoration: underline;
+}
+.new-thread {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 6px;
+  padding: 0 12px;
+  min-height: 34px;
+  border-radius: 6px;
+  background: var(--action);
+  color: var(--action-text);
+  font-size: 13px;
+  font-weight: 590;
+}
+.new-thread:hover {
+  background: color-mix(in srgb, var(--action) 90%, var(--text));
+}
+.new-thread[aria-expanded='true'] {
+  background: var(--hover);
+  color: var(--text);
+}
+.channel-draft {
+  position: relative;
+  z-index: 2;
+  flex: 0 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: var(--conversation-width);
+  margin-inline: auto;
+  padding-block-start: 12px;
+}
+.channel-draft .composer {
+  padding-block: 0 8px;
+}
+.channel-draft .audience-picker {
+  bottom: auto;
+  top: calc(100% + 6px);
 }
 .connection {
   font-size: 11px;
@@ -237,12 +285,22 @@ pre {
 }
 @media (min-width: 1100px) {
   .shell:has(.pane) {
-    grid-template-columns: 210px minmax(0, 1fr) clamp(365px, 34vw, 590px);
+    grid-template-columns: 200px minmax(345px, 0.82fr) minmax(410px, 1.18fr);
   }
   .shell:has(.pane) .main,
   .shell:has(.pane) .workspace-bar {
     --gutter: clamp(20px, 2.3vw, 34px);
   }
+  .shell:has(.pane) .workspace-bar {
+    min-height: 92px;
+    padding-block: 15px;
+    gap: 8px;
+  }
+  .shell:has(.pane) .view-title h1 {
+    font-size: 30px;
+  }
+  .shell:has(.pane) .channel-jump span,
+  .shell:has(.pane) .new-thread span,
   .shell:has(.pane) .find span,
   .shell:has(.pane) .find kbd {
     display: none;
@@ -251,6 +309,9 @@ pre {
 @media (min-width: 721px) and (max-width: 1099px) {
   .shell {
     grid-template-columns: 190px minmax(0, 1fr);
+  }
+  .shell:has(.pane) {
+    grid-template-rows: 0 minmax(0, 1fr);
   }
   .shell:has(.pane) .main,
   .shell:has(.pane) .workspace-bar {
@@ -264,11 +325,12 @@ pre {
 @media (max-width: 720px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: 50px minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
   .workspace-bar {
     grid-area: 1 / 1;
-    padding-inline: 12px;
+    min-height: 72px;
+    padding: 10px 14px 10px 52px;
     gap: 8px;
   }
   .view-title,
@@ -276,13 +338,16 @@ pre {
     gap: 5px;
   }
   .view-title h1 {
-    font-size: 16px;
+    font-size: 26px;
   }
   .parent-channel {
     max-width: 8ch;
     font-size: 12px;
   }
   .channel-switch {
+    position: absolute;
+    z-index: 3;
+    inset: 17px auto auto 10px;
     display: grid;
     width: 32px;
     height: 36px;
@@ -290,7 +355,32 @@ pre {
     place-items: center;
   }
   .bar-actions {
-    gap: 4px;
+    gap: 3px;
+  }
+
+  .channel-path {
+    font-size: 11px;
+  }
+  .shell:has(.pane):not(.nav-open) .workspace-bar {
+    display: none;
+  }
+  .shell:has(.pane):not(.nav-open) .channel-switch {
+    top: 7px;
+  }
+  .shell:has(.pane):not(.nav-open) .pane {
+    grid-area: 1 / 1 / 3 / 2;
+  }
+  .shell:has(.pane) .thread-header {
+    padding-inline-start: 52px;
+    min-height: 50px;
+  }
+  .shell.nav-open .nav-caption {
+    display: block;
+    font: 640 26px/1.1 var(--font-display);
+    letter-spacing: -0.04em;
+  }
+  .shell.nav-open .view-title {
+    display: none;
   }
   .find {
     min-width: 30px;
@@ -329,5 +419,15 @@ pre {
   }
   .shell.nav-open .sidebar {
     display: flex;
+  }
+}
+
+@media (max-width: 370px) {
+  .new-thread {
+    width: 34px;
+    padding: 0;
+  }
+  .new-thread span {
+    display: none;
   }
 }

@@ -1,4 +1,4 @@
-import { Hash, Inbox, PanelLeft, Search, X } from 'lucide-react';
+import { Inbox, PanelLeft, Plus, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChannelSummary, Thread, ThreadSummary } from '../shared/types';
 import { NEEDS_LABEL, STATE_LABEL } from '../shared/types';
@@ -40,6 +40,9 @@ export function App() {
   const [filter, setFilter] = useState('');
   const [finding, setFinding] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
+  const [draftChannel, setDraftChannel] = useState<string | null>(null);
+  const draftPanel = useRef<HTMLDivElement>(null);
+  const composeButton = useRef<HTMLButtonElement>(null);
   const findButton = useRef<HTMLButtonElement>(null);
   const [list, setList] = useState<{ viewKey: string; threads: ThreadSummary[] } | null>(null);
   const [openTasks, setOpenTasks] = useState(0);
@@ -74,6 +77,7 @@ export function App() {
       ) {
         setFilter('');
         setFinding(false);
+        setDraftChannel(null);
       }
       setHash(window.location.hash);
       setNavOpen(false);
@@ -270,24 +274,32 @@ export function App() {
   const channelName = group ? parts.slice(1).join('/') : parts[0];
   const waiting = home || !list || list.viewKey !== viewKey;
   const showRequests = !home && view.kind === 'needs';
+  const writable = !!channel && !channel.endsWith('/');
+  const composing = writable && draftChannel === channel;
+  const toggleDraft = () => {
+    setDraftChannel(composing ? null : channel);
+    if (!composing)
+      requestAnimationFrame(() => draftPanel.current?.querySelector('textarea')?.focus());
+  };
   const recipients = participants.filter((handle) => handle !== person);
   return (
     <div className={`shell${navOpen ? ' nav-open' : ''}`}>
+      <button
+        type="button"
+        ref={switcher}
+        className="channel-switch"
+        aria-label="Channels"
+        aria-expanded={navOpen}
+        aria-controls="board-sidebar"
+        onClick={() => setNavOpen(!navOpen)}
+      >
+        <PanelLeft size={18} aria-hidden="true" />
+      </button>
       <header className="workspace-bar">
-        <button
-          type="button"
-          ref={switcher}
-          className="channel-switch"
-          aria-label="Channels"
-          aria-expanded={navOpen}
-          aria-controls="board-sidebar"
-          onClick={() => setNavOpen(!navOpen)}
-        >
-          <PanelLeft size={18} aria-hidden="true" />
-        </button>
+        {navOpen && <span className="nav-caption">Channels</span>}
         <div className="view-title">
-          {group && (
-            <>
+          <div className="channel-path">
+            {group && (
               <button
                 type="button"
                 className="parent-channel"
@@ -300,13 +312,14 @@ export function App() {
               >
                 {group}
               </button>
-              <span className="path-divider" aria-hidden="true">
-                /
+            )}
+            {channelInfo && (
+              <span>
+                {channelInfo.threads} {channelInfo.threads === 1 ? 'thread' : 'threads'}
               </span>
-            </>
-          )}
+            )}
+          </div>
           <h1 ref={mainHeading} tabIndex={-1} title={title} aria-label={home ? 'Channels' : title}>
-            {channel && <Hash size={18} aria-hidden="true" />}
             <span>{home ? 'Channels' : (channelName ?? title)}</span>
           </h1>
         </div>
@@ -355,6 +368,21 @@ export function App() {
               <kbd aria-hidden="true">/</kbd>
             </button>
           )}
+          {writable && !finding && (
+            <button
+              type="button"
+              ref={composeButton}
+              className="new-thread"
+              onClick={toggleDraft}
+              aria-expanded={composing}
+              aria-controls="channel-draft"
+              aria-label={composing ? 'Hide draft' : 'New thread'}
+              title={composing ? 'Hide draft' : 'New thread'}
+            >
+              {composing ? <X size={16} /> : <Plus size={16} />}
+              <span>{composing ? 'Hide draft' : 'New thread'}</span>
+            </button>
+          )}
           {!live && (
             <span className="connection" role="status">
               Connecting…
@@ -386,6 +414,23 @@ export function App() {
             >
               Retry
             </button>
+          </div>
+        )}
+        {writable && (
+          <div id="channel-draft" ref={draftPanel} hidden={!composing} className="channel-draft">
+            <Composer
+              key={channel}
+              placeholder={`Start a thread in #${channel}…`}
+              participants={recipients}
+              taskToggle
+              onSend={async (text, asTask, to) => {
+                const source = window.location.hash;
+                await postThread(channel, text, asTask ? { [STATE_LABEL]: 'ready' } : {}, to);
+                setDraftChannel((current) => (current === channel ? null : current));
+                if (window.location.hash === source)
+                  requestAnimationFrame(() => composeButton.current?.focus());
+              }}
+            />
           </div>
         )}
         {view.kind === 'activity' && (
@@ -431,17 +476,6 @@ export function App() {
                     : 'No threads yet.'
             }
             onSelect={select}
-          />
-        )}
-        {channel && !channel.endsWith('/') && (
-          <Composer
-            key={channel}
-            placeholder={`Start a thread in #${channel}…`}
-            participants={recipients}
-            taskToggle
-            onSend={async (text, asTask, to) => {
-              await postThread(channel, text, asTask ? { [STATE_LABEL]: 'ready' } : {}, to);
-            }}
           />
         )}
       </main>
